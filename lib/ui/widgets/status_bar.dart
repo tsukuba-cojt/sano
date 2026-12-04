@@ -10,7 +10,6 @@ import '../format.dart';
 ///
 /// 停止中は赤文字「交換が 止まっています」と「再開する」ボタン。
 /// [notice] があれば 2 行目に注意を出し、右に「画面を 点けたままにする（30分）」を置く。
-/// 中継役（[relayMode]）のときは 24pt の 3 行に置き換える（C04）。
 class MeshStatusBar extends StatelessWidget {
   const MeshStatusBar({
     super.key,
@@ -26,14 +25,6 @@ class MeshStatusBar extends StatelessWidget {
     this.keepScreenOnUntil,
     this.onKeepScreenOn,
     this.onStopKeepScreenOn,
-    this.relayMode = false,
-    this.lastSentAt,
-    this.lastSentCount = 0,
-    this.storeCount = 0,
-    this.groupSummary = '',
-    this.inForeground = true,
-    this.alertLine,
-    this.onShowLarge,
   });
 
   final bool running;
@@ -62,20 +53,6 @@ class MeshStatusBar extends StatelessWidget {
   final DateTime? keepScreenOnUntil;
   final VoidCallback? onKeepScreenOn;
   final VoidCallback? onStopKeepScreenOn;
-
-  /// 中継役の大きな表示。
-  final bool relayMode;
-  final DateTime? lastSentAt;
-
-  /// 最後の交換で渡した件数（C18）。0 なら出さない。
-  final int lastSentCount;
-  final int storeCount;
-  final String groupSummary;
-  final bool inForeground;
-
-  /// 中継役表示に足す「避難の お知らせが 届きました」。
-  final String? alertLine;
-  final VoidCallback? onShowLarge;
 
   static const TextStyle _danger = TextStyle(
     fontSize: 16,
@@ -132,8 +109,6 @@ class MeshStatusBar extends StatelessWidget {
         'Bluetooth が 切れています。Bluetooth を 入れてください。',
         style: _danger,
       );
-    } else if (relayMode) {
-      content = _relayContent(nowTime);
     } else {
       final last = lastSyncAt;
       final lastText = last == null
@@ -197,51 +172,5 @@ class MeshStatusBar extends StatelessWidget {
   static int _remainingMinutes(DateTime until, DateTime now) {
     final m = until.difference(now).inMinutes;
     return m < 0 ? 0 : m;
-  }
-
-  Widget _relayContent(DateTime nowTime) {
-    const big = TextStyle(
-      fontSize: 24,
-      fontWeight: FontWeight.bold,
-      height: 1.4,
-      color: KairanColors.text,
-    );
-    final received = lastReceivedAt;
-    final sent = lastSentAt;
-    final line2 = StringBuffer()
-      ..write(received == null
-          ? 'まだ 受け取っていません'
-          : '最後に 受け取ったのは ${describeTime(received, nowTime)}')
-      ..write(' ・ ')
-      ..write(sent == null
-          ? 'まだ 渡していません'
-          : '最後に 渡したのは ${describeTime(sent, nowTime)}'
-              '${lastSentCount > 0 ? '（${formatCountJa(lastSentCount, '件')}）' : ''}');
-    final alert = alertLine;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          inForeground
-              ? '中継役として 動いています ・ 近くの端末 ${formatCountJa(nearbyCount, '台')}'
-              : 'アプリを 開いてください',
-          style: big,
-        ),
-        Text(line2.toString(), style: big),
-        Text(
-          '保存 ${formatCountJa(storeCount, '件')}${groupSummary.isEmpty ? '' : '（$groupSummary）'}',
-          style: big,
-        ),
-        if (alert != null) Text(alert, style: big.copyWith(color: KairanColors.dangerText)),
-        if (onShowLarge != null)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: onShowLarge,
-              child: const Text('大きく 表示する'),
-            ),
-          ),
-      ],
-    );
   }
 }
