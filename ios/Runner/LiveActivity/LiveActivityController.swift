@@ -7,6 +7,7 @@ import os
 ///
 /// - Dart の `start` で開始し、`stop` で終了する（BleBridge から呼ぶ）。
 /// - 「最後に受け取った時刻」の更新は `updateInterval`（15 分）に 1 回に抑える。
+/// - 「最新: 見出し（時刻）」は新しいお知らせが届いたときだけ変わるので、すぐ出す。
 /// - iOS 26 では Live Activity を出している間、画面点灯中（ロック中を含む）はバックグラウンドでも
 ///   前面と同等の権限でスキャンできるため、iPhone 同士の発見機会が増える。
 /// - iOS 16.1 未満では何もしない。Live Activity の開始は前面でしか許されないため、
@@ -48,6 +49,13 @@ final class LiveActivityController {
       driver.noteReceived(at: date)
     }
   }
+
+  /// 最後に届いたお知らせの 1 行（null で消す）。すぐ表示を更新する。
+  func setLatestNotice(_ text: String?) {
+    if #available(iOS 16.1, *) {
+      driver.setLatestNotice(text)
+    }
+  }
 }
 
 /// ActivityKit を直接触る部分（iOS 16.1 以上）。
@@ -60,8 +68,10 @@ private final class LiveActivityDriver {
   private var activity: Activity<KairanActivityAttributes>?
   /// 最後に受け取った時刻（Dart から通知された値）。
   private var lastReceivedAt: Date?
-  /// 最後に Live Activity へ反映した受け取り時刻。
-  private var shownReceivedAt: Date?
+  /// 最後に届いたお知らせの 1 行（Dart から通知された値。通信を止めても覚えておく）。
+  private var latestNotice: String?
+  /// 最後に Live Activity へ反映した内容。
+  private var shownState: KairanActivityAttributes.ContentState?
   /// 最後に Live Activity を更新した時刻（間引き用）。
   private var lastUpdatedAt: Date?
   private var updateTimer: Timer?
@@ -93,7 +103,7 @@ private final class LiveActivityDriver {
     updateTimer?.invalidate()
     updateTimer = nil
     lastReceivedAt = nil
-    shownReceivedAt = nil
+    shownState = nil
     lastUpdatedAt = nil
     activity = nil
     endAll()
@@ -105,8 +115,18 @@ private final class LiveActivityDriver {
     scheduleUpdate()
   }
 
+  func setLatestNotice(_ text: String?) {
+    let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+    latestNotice = (trimmed?.isEmpty ?? true) ? nil : trimmed
+    guard running else { return }
+    updateTimer?.invalidate()
+    updateTimer = nil
+    pushUpdate()
+  }
+
   private var state: KairanActivityAttributes.ContentState {
-    return KairanActivityAttributes.ContentState(lastReceivedAt: lastReceivedAt)
+    return KairanActivityAttributes.ContentState(
+      lastReceivedAt: lastReceivedAt, latestNotice: latestNotice)
   }
 
   private func appDidBecomeActive() {
@@ -136,7 +156,7 @@ private final class LiveActivityDriver {
     }
     do {
       activity = try request(state)
-      shownReceivedAt = lastReceivedAt
+      shownState = state
       lastUpdatedAt = Date()
       logger.info("Live Activity を開始")
     } catch {
@@ -164,9 +184,9 @@ private final class LiveActivityDriver {
     guard running else { return }
     ensureActivity()
     guard let current = activity, current.activityState == .active else { return }
-    guard shownReceivedAt != lastReceivedAt else { return }
     let content = state
-    shownReceivedAt = lastReceivedAt
+    guard shownState != content else { return }
+    shownState = content
     lastUpdatedAt = Date()
     Task { await self.update(current, content) }
   }
