@@ -176,14 +176,6 @@ class _HomeScreenState extends State<HomeScreen> {
     await openNoticeDetail(context, _c, first);
   }
 
-  Future<void> _showLarge() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => _LargeStatusScreen(controller: _c),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -198,18 +190,9 @@ class _HomeScreenState extends State<HomeScreen> {
           final nowTime = dateTimeFromEpoch(_c.now);
           final lastSync = _lastSyncAt();
           final lastReceived = node.lastReceivedAt;
-          final lastSent = _c.lastHandedAt ?? node.lastSentAt;
           final keepUntil = _c.keepScreenOnUntil;
           final urgentIds = _c.foregroundUrgentIds;
           _triggerUrgentHaptics(urgentIds.length);
-          String groupSummary = '';
-          if (groups.isNotEmpty) {
-            final g = groups.first;
-            final n = _c.store
-                .visibleNotices(now: _c.now, groupIds: {g.code})
-                .length;
-            groupSummary = '${displayGroupName(g.name)} ${formatCountJa(n, '件')}';
-          }
           final statusBar = MeshStatusBar(
             running: node.running,
             nearbyCount: node.nearbyCount,
@@ -220,22 +203,12 @@ class _HomeScreenState extends State<HomeScreen> {
             poweredOn: node.poweredOn,
             permissionDenied: node.permission == 'denied',
             onResume: _resume,
-            notice: settings.relayMode ? null : _noticeLine(),
+            notice: _noticeLine(),
             keepScreenOnUntil:
                 keepUntil == null ? null : dateTimeFromEpoch(keepUntil),
             onKeepScreenOn:
                 !settings.relayMode && node.running ? _keepScreenOn : null,
             onStopKeepScreenOn: _c.stopKeepScreenOn,
-            relayMode: settings.relayMode,
-            lastSentAt: lastSent == null ? null : dateTimeFromEpoch(lastSent),
-            lastSentCount: _c.lastHandedAt == null ? 0 : _c.lastHandedCount,
-            storeCount: _c.store.count,
-            groupSummary: groupSummary,
-            inForeground: _c.inForeground,
-            alertLine: settings.relayMode && urgentIds.isNotEmpty
-                ? '避難の お知らせが 届きました'
-                : null,
-            onShowLarge: settings.relayMode ? _showLarge : null,
           );
           if (groups.isEmpty) {
             return Column(
@@ -298,9 +271,9 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               statusBar,
               if (storageError != null) _StorageErrorBand(storageError),
-              if (_c.notificationsBlocked && !settings.relayMode)
+              if (_c.notificationsBlocked)
                 _NotificationBlockedBand(onTap: _c.allowNotifications),
-              if (!settings.relayMode && urgentIds.isNotEmpty)
+              if (urgentIds.isNotEmpty)
                 _UrgentBand(
                   count: urgentIds.length,
                   onTap: _openUrgent,
@@ -816,81 +789,6 @@ class _EmptyNotices extends StatelessWidget {
           'まだ お知らせは ありません。\n近くの人と すれ違うと 届きます。',
           style: KairanTextStyles.body,
           textAlign: TextAlign.center,
-        ),
-      ),
-    );
-  }
-}
-
-/// 中継役の「大きく 表示する」全画面（白地黒文字、どこをタップしても戻る、C04）。
-class _LargeStatusScreen extends StatelessWidget {
-  const _LargeStatusScreen({required this.controller});
-
-  final AppController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    const big = TextStyle(
-      fontSize: 32,
-      fontWeight: FontWeight.bold,
-      height: 1.5,
-      color: KairanColors.text,
-    );
-    return Scaffold(
-      backgroundColor: KairanColors.card,
-      body: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => Navigator.of(context).pop(),
-        child: ListenableBuilder(
-          listenable: Listenable.merge([controller, controller.node, controller.store]),
-          builder: (context, _) {
-            final node = controller.node;
-            final nowTime = dateTimeFromEpoch(controller.now);
-            final received = node.lastReceivedAt;
-            final sent = controller.lastHandedAt ?? node.lastSentAt;
-            final sentCount =
-                controller.lastHandedAt == null ? 0 : controller.lastHandedCount;
-            final urgent = controller.foregroundUrgentIds.isNotEmpty;
-            return SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '中継役として 動いています ・ 近くの端末 ${formatCountJa(node.nearbyCount, '台')}',
-                      style: big,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      received == null
-                          ? 'まだ 受け取っていません'
-                          : '最後に 受け取ったのは ${MeshStatusBar.describeTime(dateTimeFromEpoch(received), nowTime)}',
-                      style: big,
-                    ),
-                    Text(
-                      sent == null
-                          ? 'まだ 渡していません'
-                          : '最後に 渡したのは ${MeshStatusBar.describeTime(dateTimeFromEpoch(sent), nowTime)}'
-                              '${sentCount > 0 ? '（${formatCountJa(sentCount, '件')}）' : ''}',
-                      style: big,
-                    ),
-                    const SizedBox(height: 16),
-                    Text('保存 ${formatCountJa(controller.store.count, '件')}', style: big),
-                    if (urgent) ...[
-                      const SizedBox(height: 16),
-                      Text(
-                        '避難の お知らせが 届きました',
-                        style: big.copyWith(color: KairanColors.dangerText),
-                      ),
-                    ],
-                    const Spacer(),
-                    const Text('どこかを タップすると 戻ります', style: KairanTextStyles.meta),
-                  ],
-                ),
-              ),
-            );
-          },
         ),
       ),
     );
