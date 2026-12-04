@@ -36,6 +36,7 @@ enum ReportType {
     ttl: Duration(days: 1),
     resendInterval: Duration(minutes: 10),
     importance: NoticeImportance.urgent,
+    allowsName: true,
   ),
 
   /// 無事です（安否）。
@@ -117,7 +118,7 @@ enum ReportType {
   /// 本部端末での通知の重要度。
   final NoticeImportance importance;
 
-  /// 名前を書けるか（安否を名簿と照らし合わせるため。SOS・困りごとは名前なし、C21）。
+  /// 名前を書けるか（安否を名簿と照らし合わせ、SOS は誰が助けを求めているかを伝えるため。困りごとは名前なし、C21）。
   final bool allowsName;
 
   /// 「けがを している 人が いる」を付けられるか。
@@ -265,7 +266,7 @@ class ReportInfo {
     final who = name.trim();
     switch (type) {
       case ReportType.sos:
-        parts.add('助けが 必要です');
+        parts.add(who.isEmpty ? '助けが 必要です' : '$who さんが 助けを 求めて います');
       case ReportType.safe:
         parts.add(who.isEmpty ? '無事です' : '$who さんは 無事です');
       case ReportType.home:

@@ -84,8 +84,20 @@ class _ReportScreenState extends State<ReportScreen> {
     } else if (_groups.isNotEmpty) {
       _groupCode = _groups.first.code;
     }
-    // 名前は平文で中継されるので、設定の表示名を自動では入れない（C21）。
+    // 名前は平文で中継されるので、安否・在宅避難では設定の表示名を自動では入れない（C21）。
+    // SOS だけは誰が助けを求めているかが要るので、表示名を入れておく（消せば送らない）。
     _type = widget.initialType;
+    _fillNameForSos();
+  }
+
+  void _fillNameForSos() {
+    if (_type != ReportType.sos || _nameCtl.text.trim().isNotEmpty) {
+      return;
+    }
+    final name = _c.settings.displayName.trim();
+    if (name.isNotEmpty && name != kDefaultDisplayName) {
+      _nameCtl.text = name;
+    }
   }
 
   @override
@@ -115,6 +127,7 @@ class _ReportScreenState extends State<ReportScreen> {
       _needs.clear();
       _injured = false;
       _people = 1;
+      _fillNameForSos();
     });
   }
 
@@ -406,9 +419,11 @@ class _ReportScreenState extends State<ReportScreen> {
             maxLength: 16,
             textInputAction: TextInputAction.next,
             style: KairanTextStyles.body,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: '例: 山田 花子',
-              helperText: '家族を さがす ときに 役立ちます。書かなくても 送れます。',
+              helperText: type == ReportType.sos
+                  ? '誰が 助けを 求めて いるか 分かると、助けに 行きやすく なります。書かなくても 送れます。'
+                  : '家族を さがす ときに 役立ちます。書かなくても 送れます。',
               helperMaxLines: 2,
             ),
             onChanged: (_) => setState(() {}),
