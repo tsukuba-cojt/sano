@@ -34,6 +34,8 @@ final class BleBridge: NSObject, FlutterStreamHandler {
   private let dartLogger = Logger(subsystem: "jp.kairanban", category: "dart")
   /// 画面点灯・交換完了の音・電池・読み上げ。
   private let device = DeviceActions()
+  /// 長押しの SOS の「音を 鳴らす」。
+  private let sosAlarm = SosAlarm()
   private let methodChannel: FlutterMethodChannel
   private let eventChannel: FlutterEventChannel
 
@@ -284,6 +286,14 @@ final class BleBridge: NSObject, FlutterStreamHandler {
       device.playChime()
       result(nil)
 
+    case "sosAlarm":
+      if args["on"] as? Bool == true {
+        sosAlarm.start()
+      } else {
+        sosAlarm.stop()
+      }
+      result(nil)
+
     case "getBattery":
       result(device.battery())
 
@@ -415,5 +425,93 @@ final class DeviceActions: NSObject {
 
   func stopSpeaking() {
     synthesizer.stopSpeaking(at: .immediate)
+  }
+}
+
+/// 閉じこめられた人が、近くを探しに来た人へ居場所を知らせる音（長押しの SOS、docs/04 §4.7a）。
+///
+/// Android の SosAlarm と同じく、3.2 kHz（笛に近い高さ）でモールス符号の SOS
+/// 「・・・ − − − ・・・」を繰り返す。iPhone はマナーモードでも鳴る（playback）。
+/// 音量はアプリから変えられないので、画面で音量ボタンを案内する。
+final class SosAlarm {
+  private static let sampleRate = 44100.0
+  private static let frequency = 3200.0
+
+  private var engine: AVAudioEngine?
+  private var player: AVAudioPlayerNode?
+
+  func start() {
+    guard engine == nil else { return }
+    guard let format = AVAudioFormat(standardFormatWithSampleRate: SosAlarm.sampleRate, channels: 1),
+      let buffer = SosAlarm.makeBuffer(format: format)
+    else { return }
+    #if os(iOS)
+    do {
+      try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+      try AVAudioSession.sharedInstance().setActive(true)
+    } catch {
+      NSLog("SOS の音の準備に失敗: \(error.localizedDescription)")
+    }
+    #endif
+    let engine = AVAudioEngine()
+    let player = AVAudioPlayerNode()
+    engine.attach(player)
+    engine.connect(player, to: engine.mainMixerNode, format: format)
+    do {
+      try engine.start()
+    } catch {
+      NSLog("SOS の音を鳴らせません: \(error.localizedDescription)")
+      return
+    }
+    player.scheduleBuffer(buffer, at: nil, options: .loops)
+    player.play()
+    self.engine = engine
+    self.player = player
+  }
+
+  func stop() {
+    guard let engine = engine else { return }
+    player?.stop()
+    engine.stop()
+    player = nil
+    self.engine = nil
+    #if os(iOS)
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    #endif
+  }
+
+  /// 1 周分（約 5 秒）。音の頭と終わりは 5 ms でなめらかにする。
+  private static func makeBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    let dot = 0.15
+    let dash = 0.45
+    var pattern: [(Bool, Double)] = []
+    for unit in [dot, dash, dot] {
+      for i in 0..<3 {
+        pattern.append((true, unit))
+        pattern.append((false, i < 2 ? dot : dash))
+      }
+    }
+    pattern.append((false, 1.0))
+    let total = pattern.reduce(0) { $0 + Int($1.1 * sampleRate) }
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(total)),
+      let samples = buffer.floatChannelData?[0]
+    else { return nil }
+    buffer.frameLength = AVAudioFrameCount(total)
+    let fade = Int(0.005 * sampleRate)
+    var offset = 0
+    for (on, seconds) in pattern {
+      let n = Int(seconds * sampleRate)
+      for i in 0..<n {
+        if on {
+          let edge = min(i, n - 1 - i)
+          let gain = edge < fade ? Double(edge) / Double(fade) : 1.0
+          samples[offset + i] = Float(sin(2 * Double.pi * frequency * Double(i) / sampleRate) * gain * 0.9)
+        } else {
+          samples[offset + i] = 0
+        }
+      }
+      offset += n
+    }
+    return buffer
   }
 }

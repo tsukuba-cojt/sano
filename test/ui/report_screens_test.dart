@@ -245,6 +245,88 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('ホームの「助けて（SOS）」は 3秒 押し続けたときだけ 送り、送った あとの 画面が 開く', (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    hq = await make('HQ');
+    resident = await make('B');
+    addTearDown(hq.dispose);
+    addTearDown(resident.dispose);
+    await resident.saveSettings(
+      resident.settings.copy()
+        ..sosName = '佐藤 一郎'
+        ..sosPlace = '〇〇町2丁目',
+    );
+    final g = await hq.createGroup(
+      name: '〇〇市 防災',
+      membersCanPost: false,
+      acceptsHelp: true,
+    );
+    await resident.joinGroup(g.code);
+    await meet(tester, resident, hq);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        theme: buildKairanTheme(),
+        home: HomeScreen(controller: resident),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final button = find.text('助けて（SOS）');
+    expect(button, findsOneWidget);
+    expect(find.textContaining('3秒 押し続けると'), findsOneWidget);
+
+    // 1 秒で離すと送らない。
+    var gesture = await tester.startGesture(tester.getCenter(button));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('そのまま 押し続けて ください'), findsOneWidget);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(resident.myReports(), isEmpty);
+    expect(find.text('助けて（SOS）'), findsOneWidget);
+
+    // 3 秒 押し続けると、確認なしに 送る。
+    gesture = await tester.startGesture(tester.getCenter(button));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.pump(const Duration(milliseconds: 1600));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    final mine = resident.myReports().single;
+    expect(mine.info.type, ReportType.sos);
+    expect(mine.body.senderName, '佐藤 一郎');
+    expect(mine.body.place, '〇〇町2丁目');
+
+    // 送ったあとの画面。
+    expect(find.text('助けを 求めて います'), findsOneWidget);
+    expect(find.textContaining('助けを 求める 知らせを 送りました'), findsOneWidget);
+    await _tap(tester, find.text('音を 鳴らす（居場所を 知らせる）'));
+    expect(resident.sosAlarmOn, isTrue);
+    await _tap(tester, find.text('閉じこめられて いる'));
+    await _tap(tester, find.widgetWithText(ElevatedButton, 'これも 知らせる'));
+    expect(resident.activeSos().single.body.text, '閉じこめられて いる');
+
+    // ホームに戻ると、赤帯で 出して いる ことが 分かる。
+    await _tap(tester, find.text('＜ もどる'));
+    expect(find.textContaining('SOS を 送って います'), findsOneWidget);
+    expect(find.textContaining('音を 鳴らして います'), findsOneWidget);
+    expect(find.text('助けて（SOS）'), findsNothing);
+
+    // 取り消すと 音も 止まり、ボタンに 戻る。
+    await _tap(tester, find.textContaining('SOS を 送って います'));
+    await _tap(tester, find.text('まちがい・もう 大丈夫（取り消す）'));
+    await _tap(tester, find.widgetWithText(TextButton, '取り消す'));
+    expect(resident.activeSos(), isEmpty);
+    expect(resident.sosAlarmOn, isFalse);
+    expect(find.text('助けて（SOS）'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('安否確認の お知らせに 返事の ボタンが 出て、押すと 種類が 決まった 画面が 開く', (tester) async {
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1.0;

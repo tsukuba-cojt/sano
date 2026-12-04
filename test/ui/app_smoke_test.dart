@@ -300,6 +300,12 @@ void main() {
 
     // ---- 通信の状態（診断） ----
     await _tap(tester, _navLabel('設定'));
+    // 設定は長いので、下まで送ってから押す。
+    await tester.scrollUntilVisible(
+      find.widgetWithText(OutlinedButton, '通信の 状態を 見る'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await _tap(tester, find.widgetWithText(OutlinedButton, '通信の 状態を 見る'));
     expect(find.text('通信の状態'), findsOneWidget);
     expect(find.textContaining('動いています'), findsOneWidget);

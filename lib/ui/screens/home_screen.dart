@@ -18,6 +18,7 @@ import '../format.dart';
 import '../routes.dart';
 import '../widgets/big_button.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/hold_to_send_button.dart';
 import '../widgets/kairan_app_bar.dart';
 import '../widgets/notice_card.dart';
 import '../widgets/section.dart';
@@ -176,6 +177,30 @@ class _HomeScreenState extends State<HomeScreen> {
     await openNoticeDetail(context, _c, first);
   }
 
+  /// 長押しの SOS（docs/04 §4.7a）。設定に登録した名前・場所・人数で、確認なしに送る。
+  Future<void> _sendQuickSos() async {
+    try {
+      final covered = await _c.sendQuickSos();
+      if (!mounted) {
+        return;
+      }
+      if (covered == 0) {
+        await showMessageDialog(
+          context,
+          title: '送れません',
+          message: '知らせを 受け付ける グループに 参加して いません。'
+              '119番・110番に 電話するか、大きな 声で 近所に 知らせてください。',
+        );
+        return;
+      }
+      await openSosScreen(context, _c);
+    } on Object catch (e) {
+      if (mounted) {
+        await showMessageDialog(context, title: '送れませんでした', message: '$e');
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -267,9 +292,32 @@ class _HomeScreenState extends State<HomeScreen> {
           final reportSummary = _c.receivedReportSummary();
           _triggerSosHaptics(reportSummary.unackedSos);
 
+          final activeSos = _c.activeSos();
           return Column(
             children: [
               statusBar,
+              if (activeSos.isNotEmpty)
+                _SosSentBand(
+                  sentAt: dateTimeFromEpoch(activeSos.first.message.envelope.createdAt),
+                  acked: activeSos.any((e) => e.acked),
+                  alarm: _c.sosAlarmOn,
+                  onTap: () => openSosScreen(context, _c),
+                )
+              else if (_c.canSendQuickSos)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    KairanSizes.pagePadding,
+                    12,
+                    KairanSizes.pagePadding,
+                    4,
+                  ),
+                  child: HoldToSendButton(
+                    label: '助けて（SOS）',
+                    holdingLabel: 'そのまま 押し続けて ください',
+                    hint: '3秒 押し続けると、本部に 助けを 求める 知らせを 送ります',
+                    onConfirmed: _sendQuickSos,
+                  ),
+                ),
               if (storageError != null) _StorageErrorBand(storageError),
               if (_c.notificationsBlocked)
                 _NotificationBlockedBand(onTap: _c.allowNotifications),
@@ -414,6 +462,52 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 /// 前面で届いた緊急のお知らせの帯（赤地白文字、C05）。
+/// 自分が SOS を出している間の赤帯。タップで送ったあとの画面（§4.7a）。
+class _SosSentBand extends StatelessWidget {
+  const _SosSentBand({
+    required this.sentAt,
+    required this.acked,
+    required this.alarm,
+    required this.onTap,
+  });
+
+  final DateTime sentAt;
+  final bool acked;
+  final bool alarm;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = 'SOS を 送って います（${formatTimeJa(sentAt)}）。'
+        '${acked ? '本部が 受け取りました' : '本部は まだ 受け取って いません'}'
+        '${alarm ? '。音を 鳴らして います' : ''} ▶ ひらく';
+    return Semantics(
+      button: true,
+      label: label,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Material(
+          color: KairanColors.dangerText,
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: KairanSizes.pagePadding,
+                vertical: 12,
+              ),
+              child: Text(
+                label,
+                style: KairanTextStyles.sectionTitle.copyWith(color: KairanColors.card),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _UrgentBand extends StatelessWidget {
   const _UrgentBand({required this.count, required this.onTap});
 
