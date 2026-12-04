@@ -191,6 +191,8 @@ void main() {
       groupCode: g.code,
       type: ReportType.sos,
       people: 1,
+      name: '山田 花子',
+      place: '〇〇町2丁目',
     );
     await radio.elapse(const Duration(minutes: 9));
     await expectLater(
@@ -210,6 +212,16 @@ void main() {
     await meet('HQ', 'B');
     expect(hq.receivedReports().length, 4);
     expect(hq.unackedSosCount, 2);
+    // SOS には送り主の名前が載り、本部の通知の先頭にも出る。
+    final gotSos = hq.receivedReports().firstWhere(
+      (e) => e.msgId == sos.msgId,
+    );
+    expect(gotSos.body.senderName, '山田 花子');
+    expect(gotSos.body.title, '【SOS】山田 花子 さんが 助けを 求めて います（1人）');
+    expect(
+      AppController.reportNotificationBody(gotSos),
+      '山田 花子 さん ／ 場所: 〇〇町2丁目 ／ 1人',
+    );
 
     // 本人が取り消す（もう 大丈夫です）→ 本部の一覧から消える。
     await b.retract(sos.msgId);

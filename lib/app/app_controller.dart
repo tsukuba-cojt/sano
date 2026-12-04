@@ -1394,6 +1394,10 @@ class AppController extends ChangeNotifier {
   /// 通知の本文（場所・人数・ひとこと）。
   static String reportNotificationBody(ReportEntry e) {
     final parts = <String>[];
+    final name = e.body.senderName.trim();
+    if (name.isNotEmpty) {
+      parts.add('$name さん');
+    }
     if (e.body.place.isNotEmpty) {
       parts.add('場所: ${e.body.place}');
     }
