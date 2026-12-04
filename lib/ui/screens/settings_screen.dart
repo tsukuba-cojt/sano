@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:kairanban/app/app_controller.dart';
+import 'package:kairanban/core/report.dart';
 
 import '../../app/theme.dart';
 import '../routes.dart';
@@ -39,6 +40,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _nameCtl;
+  late final TextEditingController _sosNameCtl;
+  late final TextEditingController _sosPlaceCtl;
   late final Listenable _listenable;
   bool _busy = false;
   int _versionTaps = 0;
@@ -52,12 +55,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _nameCtl = TextEditingController(text: _c.settings.displayName);
+    _sosNameCtl = TextEditingController(text: _c.settings.sosName);
+    _sosPlaceCtl = TextEditingController(text: _c.settings.sosPlace);
     _listenable = Listenable.merge([_c, _c.node]);
   }
 
   @override
   void dispose() {
     _nameCtl.dispose();
+    _sosNameCtl.dispose();
+    _sosPlaceCtl.dispose();
     super.dispose();
   }
 
@@ -120,6 +127,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _nameCtl.text = s.displayName;
       await _c.saveSettings(s);
     }, done: '名前を 保存しました。');
+  }
+
+  /// 長押しの SOS で送る名前・場所・人数（docs/04 §4.7a）。
+  Future<void> _saveSos({int? people}) {
+    return _run(() async {
+      final s = _c.settings;
+      s.sosName = _sosNameCtl.text.trim();
+      s.sosPlace = _sosPlaceCtl.text.trim();
+      if (people != null) {
+        s.sosPeople = people;
+      }
+      await _c.saveSettings(s);
+    }, done: people == null ? 'SOS で 送る 内容を 保存しました。' : null);
   }
 
   Future<void> _setLowPower(bool lowPower) {
@@ -344,6 +364,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SecondaryButton(
                 label: '名前を 保存する',
                 onPressed: _busy ? null : _saveName,
+              ),
+
+              // ---- SOS ----
+              const SectionTitle('もしもの ときに 送る 内容（SOS）'),
+              const Text(
+                'ホームの「助けて（SOS）」を 3秒 押し続けると、ここの 内容で すぐに 送ります。'
+                '暗号化 されずに 近くの スマホを 通るので、番地や 病名は 書かないでください。',
+                style: KairanTextStyles.meta,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _sosNameCtl,
+                maxLength: 16,
+                textInputAction: TextInputAction.next,
+                style: KairanTextStyles.body,
+                decoration: InputDecoration(
+                  labelText: '名前',
+                  hintText: '例: 山田 花子',
+                  helperText: settings.displayName.trim().isEmpty ||
+                          settings.displayName == kDefaultDisplayName
+                      ? '空なら 名前は 送りません'
+                      : '空なら 表示名「${settings.displayName.trim()}」を 使います',
+                ),
+              ),
+              TextField(
+                controller: _sosPlaceCtl,
+                maxLength: 40,
+                textInputAction: TextInputAction.done,
+                style: KairanTextStyles.body,
+                decoration: const InputDecoration(
+                  labelText: '場所（町名と 目印）',
+                  hintText: '例: 〇〇町2丁目 青い 屋根の 家',
+                ),
+                onSubmitted: (_) => _saveSos(),
+              ),
+              const SizedBox(height: 4),
+              SecondaryButton(
+                label: 'SOS で 送る 内容を 保存する',
+                onPressed: _busy ? null : _saveSos,
+              ),
+              const SizedBox(height: 12),
+              const Text('家に いる 人数', style: KairanTextStyles.body),
+              const SizedBox(height: 4),
+              ChoiceGrid(
+                columns: 3,
+                children: [
+                  for (var n = 1; n <= kReportPeopleMax; n++)
+                    ChoiceButton(
+                      label: reportPeopleLabel(n),
+                      selected: settings.sosPeople == n,
+                      onPressed: _busy ? null : () => _saveSos(people: n),
+                    ),
+                ],
               ),
 
               // ---- 電池 ----

@@ -24,6 +24,25 @@ import 'dart:typed_data';
 
 import 'categories.dart';
 
+/// 長押しの SOS で、送ったあとに足せる「いまの ようす」（ひとこと欄に書く）。
+enum SosCondition {
+  trapped('閉じこめられて いる'),
+  cannotMove('動けない');
+
+  const SosCondition(this.label);
+
+  /// ボタンの文言（ひとこと欄にもこのまま書く）。
+  final String label;
+
+  /// ひとこと欄に書く文（「閉じこめられて いる・動けない」）。
+  static String noteOf(Iterable<SosCondition> conditions) =>
+      conditions.map((c) => c.label).join('・');
+
+  /// ひとこと欄から読み戻す。
+  static Set<SosCondition> parse(String note) =>
+      {for (final c in values) if (note.contains(c.label)) c};
+}
+
 /// 知らせの種類。[code] がワイヤ上の値。
 enum ReportType {
   /// 助けて（SOS）。本部端末には urgent で通知する。
@@ -37,6 +56,7 @@ enum ReportType {
     resendInterval: Duration(minutes: 10),
     importance: NoticeImportance.urgent,
     allowsName: true,
+    allowsInjured: true,
   ),
 
   /// 無事です（安否）。

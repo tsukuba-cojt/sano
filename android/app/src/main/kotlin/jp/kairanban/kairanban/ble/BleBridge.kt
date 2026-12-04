@@ -31,6 +31,7 @@ import io.flutter.plugin.common.MethodChannel
 import jp.kairanban.kairanban.MeshService
 import jp.kairanban.kairanban.NoticeNotifier
 import jp.kairanban.kairanban.ReminderReceiver
+import jp.kairanban.kairanban.SosAlarm
 import java.util.Locale
 import java.util.UUID
 
@@ -48,6 +49,7 @@ class BleBridge(private val appContext: Context) :
 
     private val main = Handler(Looper.getMainLooper())
     private val engine = BleEngine(appContext, this)
+    private val sosAlarm = SosAlarm(appContext)
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private var methodChannel: MethodChannel? = null
@@ -98,6 +100,7 @@ class BleBridge(private val appContext: Context) :
         eventChannel?.setStreamHandler(null)
         eventChannel = null
         sink = null
+        sosAlarm.stop()
     }
 
     // ---------------------------------------------------------------- ActivityAware
@@ -261,6 +264,10 @@ class BleBridge(private val appContext: Context) :
                 }
                 "playChime" -> {
                     playChime()
+                    result.success(null)
+                }
+                "sosAlarm" -> {
+                    if (call.argument<Boolean>("on") == true) sosAlarm.start() else sosAlarm.stop()
                     result.success(null)
                 }
                 "getBattery" -> result.success(battery())

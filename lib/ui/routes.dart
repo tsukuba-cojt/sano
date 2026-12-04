@@ -16,6 +16,7 @@ import 'screens/notice_detail_screen.dart';
 import 'screens/report_detail_screen.dart';
 import 'screens/report_screen.dart';
 import 'screens/reports_screen.dart';
+import 'screens/sos_screen.dart';
 
 Future<T?> _push<T>(BuildContext context, Widget screen) {
   return Navigator.of(context).push<T>(
@@ -129,6 +130,11 @@ Future<void> openReportScreen(
       groupCode: groupCode,
     ),
   );
+}
+
+/// 長押しの SOS を送ったあとの画面（docs/04 §4.7a）。
+Future<void> openSosScreen(BuildContext context, AppController controller) {
+  return _push<void>(context, SosScreen(controller: controller));
 }
 
 /// 本部・スタッフの「住民からの 知らせ」一覧。
