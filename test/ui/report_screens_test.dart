@@ -193,6 +193,58 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('SOS では 設定の 名前が 入って いて、本部に 名前が 届く', (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    hq = await make('HQ');
+    resident = await make('B');
+    addTearDown(hq.dispose);
+    addTearDown(resident.dispose);
+    await resident.saveSettings(
+      resident.settings.copy()..displayName = '佐藤 一郎',
+    );
+    final g = await hq.createGroup(
+      name: '〇〇市 防災',
+      membersCanPost: false,
+      acceptsHelp: true,
+    );
+    await resident.joinGroup(g.code);
+    await meet(tester, resident, hq);
+
+    await tester.pumpWidget(
+      _host((context) => openReportScreen(context, resident)),
+    );
+    await _tap(tester, find.text('開く'));
+
+    // 無事です では 名前を 自動では 入れない。
+    await _tap(tester, find.text('無事です'));
+    expect(find.widgetWithText(TextField, '佐藤 一郎'), findsNothing);
+    await _tap(tester, find.text('選びなおす'));
+
+    await _tap(tester, find.text(ReportType.sos.label));
+    expect(find.widgetWithText(TextField, '佐藤 一郎'), findsOneWidget);
+    expect(find.textContaining('誰が 助けを 求めて いるか'), findsOneWidget);
+    expect(find.text('見出し: 【SOS】佐藤 一郎 さんが 助けを 求めて います（1人）'), findsOneWidget);
+
+    await _tap(
+      tester,
+      find.widgetWithText(ElevatedButton, '助けを 求める 知らせを 送る'),
+    );
+    expect(find.textContaining('名前「佐藤 一郎」も 送ります'), findsOneWidget);
+    await _tap(tester, find.widgetWithText(TextButton, '送る'));
+    expect(find.text('送りました'), findsOneWidget);
+
+    final mine = resident.myReports().single;
+    expect(mine.info.type, ReportType.sos);
+    expect(mine.body.senderName, '佐藤 一郎');
+    await meet(tester, resident, hq);
+    expect(hq.receivedReports().single.body.senderName, '佐藤 一郎');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('安否確認の お知らせに 返事の ボタンが 出て、押すと 種類が 決まった 画面が 開く', (tester) async {
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1.0;

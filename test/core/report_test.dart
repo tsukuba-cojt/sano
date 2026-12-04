@@ -54,6 +54,12 @@ void main() {
         '【SOS】助けが 必要です（2人）',
       );
       expect(
+        const ReportInfo(type: ReportType.sos, people: 2).title(name: '山田 花子'),
+        '【SOS】山田 花子 さんが 助けを 求めて います（2人）',
+      );
+      expect(ReportType.sos.allowsName, isTrue);
+      expect(ReportType.need.allowsName, isFalse);
+      expect(
         const ReportInfo(type: ReportType.safe, people: 5).title(name: '山田 花子'),
         '【無事】山田 花子 さんは 無事です（5人以上）',
       );
