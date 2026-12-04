@@ -46,7 +46,7 @@ class MeshService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun goForeground(): Boolean {
-        val notification = buildNotification()
+        val notification = buildNotification(this)
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -84,34 +84,6 @@ class MeshService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
-        val openApp = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this).setPriority(Notification.PRIORITY_LOW)
-        }
-        builder
-            .setContentTitle(getString(R.string.mesh_notification_title))
-            .setContentText(getString(R.string.mesh_notification_text))
-            .setSmallIcon(R.drawable.ic_stat_kairanban)
-            .setContentIntent(openApp)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        }
-        return builder.build()
-    }
-
     companion object {
         private const val TAG = "MeshService"
         private const val CHANNEL_ID = "mesh"
@@ -121,6 +93,61 @@ class MeshService : Service() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        /** 通知欄に出す「最新: 【避難】…（午後3時10分）」。null なら既定の文。 */
+        @Volatile
+        private var latestNotice: String? = null
+
+        /**
+         * 最後に届いたお知らせを常駐通知の本文に出す（null で既定の文に戻す）。
+         * サービスが動いていなければ覚えておき、次に開始したときに出す。
+         */
+        fun setLatestNotice(context: Context, text: String?) {
+            latestNotice = text?.trim()?.takeIf { it.isNotEmpty() }
+            if (!isRunning) return
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            try {
+                manager.notify(NOTIFICATION_ID, buildNotification(context))
+            } catch (e: SecurityException) {
+                Log.w(TAG, "常駐通知を更新できません", e)
+            }
+        }
+
+        private fun buildNotification(context: Context): Notification {
+            val openApp = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
+            }
+            val latest = latestNotice
+            val text = latest ?: context.getString(R.string.mesh_notification_text)
+            builder
+                .setContentTitle(context.getString(R.string.mesh_notification_title))
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setSmallIcon(R.drawable.ic_stat_kairanban)
+                .setContentIntent(openApp)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+            if (latest != null) {
+                // 「交換中」であることは小さな補足に回す。
+                builder.setSubText(context.getString(R.string.mesh_notification_text))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            }
+            return builder.build()
+        }
 
         /** 前景サービスとして開始する。既に動いていれば通知を更新するだけ。 */
         fun start(context: Context) {

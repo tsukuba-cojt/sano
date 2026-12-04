@@ -25,6 +25,7 @@ import 'handed_log.dart';
 import 'test_data.dart';
 import '../transport/ble_transport.dart';
 import '../transport/hub_transport.dart';
+import '../ui/format.dart' show formatShortDateTimeJa, formatTimeJa;
 
 /// 表示名が空のときに使う名前。
 const String kDefaultDisplayName = '名前なし';
@@ -316,6 +317,9 @@ abstract class PlatformActions {
   /// 位置情報の「常に」を求める。終わった後の状態を返す。
   Future<BackgroundWake> enableBackgroundWake();
 
+  /// 最後に届いたお知らせを通知欄の常駐表示に出す（Android）。null で既定の文に戻す。
+  Future<void> setLatestNotice(String? text);
+
   /// OS のローカル通知を出す。同じ [id] の通知は置き換える。
   Future<void> showNotice({
     required int id,
@@ -369,6 +373,9 @@ class NoopPlatformActions implements PlatformActions {
 
   @override
   Future<bool> notificationsAllowed() async => true;
+
+  @override
+  Future<void> setLatestNotice(String? text) async {}
 
   @override
   Future<BackgroundWake> backgroundWakeStatus() async =>
@@ -435,6 +442,9 @@ class BleTransportActions implements PlatformActions {
 
   @override
   Future<bool> notificationsAllowed() => _ble.notificationsAllowed();
+
+  @override
+  Future<void> setLatestNotice(String? text) => _ble.setLatestNotice(text);
 
   @override
   Future<BackgroundWake> backgroundWakeStatus() async =>
@@ -765,6 +775,9 @@ class AppController extends ChangeNotifier {
     _initialized = true;
     await _store.purgeExpired(_now());
     _syncGroupInfoFromStore();
+    _updateLatestNoticeLine(
+      _store.visibleNotices(now: _now(), groupIds: _groups.codes),
+    );
     unawaited(refreshBattery());
     unawaited(_applyReminderSetting());
     unawaited(refreshNotificationPermission());
@@ -1045,6 +1058,58 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// 通知欄の常駐表示に出している文（重複して送らないため）。
+  String? _latestNoticeLine;
+
+  /// 参加グループで最後に届いた他人のお知らせ（訓練用テストは除く）。
+  @visibleForTesting
+  static String? latestNoticeLine(Iterable<StoredMessage> visible, int now) {
+    StoredMessage? latest;
+    for (final m in visible) {
+      if (m.isLocal || isTestEnvelope(m.envelope)) {
+        continue;
+      }
+      if (latest == null || m.receivedAt > latest.receivedAt) {
+        latest = m;
+      }
+    }
+    if (latest == null) {
+      return null;
+    }
+    final NoticeBody? notice;
+    try {
+      notice = latest.envelope.notice;
+    } on Object {
+      return null;
+    }
+    if (notice == null) {
+      return null;
+    }
+    final at = dateTimeFromEpoch(latest.receivedAt);
+    final today = dateTimeFromEpoch(now);
+    final sameDay =
+        at.year == today.year && at.month == today.month && at.day == today.day;
+    final when = sameDay ? formatTimeJa(at) : formatShortDateTimeJa(at);
+    return '最新: ${notice.title}（$when）';
+  }
+
+  void _updateLatestNoticeLine(Iterable<StoredMessage> visible) {
+    final platform = _platform;
+    if (platform == null) {
+      return;
+    }
+    final line = latestNoticeLine(visible, _now());
+    if (line == _latestNoticeLine) {
+      return;
+    }
+    _latestNoticeLine = line;
+    unawaited(
+      platform.setLatestNotice(line).catchError((Object e) {
+        debugPrint('通知欄の表示を更新できませんでした: $e');
+      }),
+    );
+  }
+
   /// ストアの変化を見て、参加グループに新しく入った他人の未読 notice を集める。
   /// 前面のとき・通知オフのときも「見た」ことにして既知に加える（あとで通知しない）。
   void _checkNewNotices() {
@@ -1052,6 +1117,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     final visible = _store.visibleNotices(now: _now(), groupIds: _groups.codes);
+    _updateLatestNoticeLine(visible);
     final fresh = <StoredMessage>[];
     for (final m in visible) {
       if (_knownNoticeIds.add(m.msgId) &&
