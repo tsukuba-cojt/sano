@@ -254,6 +254,14 @@ class BleTransport implements Transport {
     return allowed ?? true;
   }
 
+  /// 最後に届いたお知らせを、通知欄の常駐表示（Android）に出す。null で既定の文に戻す。
+  Future<void> setLatestNotice(String? text) async {
+    await _guard<void>(
+      'latestNotice',
+      () => _methods.invokeMethod<void>('latestNotice', {'text': text}),
+    );
+  }
+
   /// 新しいお知らせを OS のローカル通知で知らせる。同じ [id] は置き換える。
   /// [id] は 31 ビットの非負整数（msg_id の下位 31 ビット）。
   /// [importance] は urgent / important / normal（docs/08 C05。チャネルと

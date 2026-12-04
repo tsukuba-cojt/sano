@@ -244,6 +244,10 @@ final class BleBridge: NSObject, FlutterStreamHandler {
       result("unavailable")
       #endif
 
+    case "latestNotice":
+      // Android の常駐通知だけが使う。iPhone・Mac は何もしない。
+      result(nil)
+
     case "notificationsAllowed":
       noticeNotifier.isAuthorized { allowed in
         result(allowed)

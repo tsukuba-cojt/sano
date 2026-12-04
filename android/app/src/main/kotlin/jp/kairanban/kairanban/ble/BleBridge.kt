@@ -232,6 +232,10 @@ class BleBridge(private val appContext: Context) :
                 }
                 "requestNotificationPermission" -> requestNotificationPermission(result)
                 "notificationsAllowed" -> result.success(NoticeNotifier.canNotify(appContext))
+                "latestNotice" -> {
+                    MeshService.setLatestNotice(appContext, call.argument<String>("text"))
+                    result.success(null)
+                }
                 "showNotice" -> {
                     val id = call.argument<Number>("id")?.toInt()
                     val title = call.argument<String>("title")

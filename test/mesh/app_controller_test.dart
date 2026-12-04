@@ -10,6 +10,7 @@ import 'package:kairanban/mesh/groups.dart';
 import 'package:kairanban/mesh/mesh_node.dart';
 import 'package:kairanban/mesh/store_file.dart';
 import 'package:kairanban/transport/fake_transport.dart';
+import 'package:kairanban/ui/format.dart';
 
 import 'helpers.dart';
 
@@ -76,6 +77,14 @@ class FakePlatform extends NoopPlatformActions {
   Future<BackgroundWake> enableBackgroundWake() async {
     wakeRequests++;
     return wake = wakeAfterAsk;
+  }
+
+  /// 通知欄の常駐表示に送った文（Android）。
+  final List<String?> latest = <String?>[];
+
+  @override
+  Future<void> setLatestNotice(String? text) async {
+    latest.add(text);
   }
 
   @override
@@ -660,6 +669,42 @@ void main() {
     b.setForeground(false);
     await radio.elapse(const Duration(seconds: 10));
     expect(platform.shown, isEmpty);
+  });
+
+  test('通知欄の常駐表示に、最後に届いたお知らせの見出しと時刻を出す（前面でも）', () async {
+    final platform = FakePlatform();
+    final b = make('B', index: 2, platform: platform);
+    await b.init();
+    await b.joinGroup(kGroupA);
+    b.setForeground(true);
+    expect(platform.latest, isEmpty); // まだ何も届いていない
+    final at = formatTimeJa(dateTimeFromEpoch(kT0));
+
+    await b.store.add(
+      makeNotice(origin: nodeIdOf(1), createdAt: kT0, title: '給水車が 来ました'),
+      now: kT0,
+    );
+    expect(platform.latest, ['最新: 給水車が 来ました（$at）']);
+
+    // 同じ表示なら送り直さない（既読化など）。
+    await b.markRead(b.store.all.firstWhere((m) => !m.isStub).msgId);
+    expect(platform.latest.length, 1);
+
+    // 自分の投稿は「届いた」ではないので変えない。
+    await b.store.add(
+      makeNotice(origin: b.nodeId, createdAt: kT0 + 1, title: '自分の 投稿'),
+      now: kT0 + 1,
+      isLocal: true,
+    );
+    expect(platform.latest.length, 1);
+
+    await radio.elapse(const Duration(minutes: 1));
+    await b.store.add(
+      makeNotice(origin: nodeIdOf(3), createdAt: kT0 + 60, title: '道が 通れません'),
+      now: b.now,
+    );
+    expect(platform.latest.last, startsWith('最新: 道が 通れません（'));
+    expect(platform.latest.length, 2);
   });
 
   test('自分の投稿では showNotice を呼ばない', () async {
