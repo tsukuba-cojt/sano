@@ -317,7 +317,7 @@ abstract class PlatformActions {
   /// 位置情報の「常に」を求める。終わった後の状態を返す。
   Future<BackgroundWake> enableBackgroundWake();
 
-  /// 最後に届いたお知らせを通知欄の常駐表示に出す（Android）。null で既定の文に戻す。
+  /// 最後に届いたお知らせを通知欄の常駐表示（Android）・Live Activity（iPhone）に出す。null で既定の文に戻す。
   Future<void> setLatestNotice(String? text);
 
   /// OS のローカル通知を出す。同じ [id] の通知は置き換える。
@@ -1058,7 +1058,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// 通知欄の常駐表示に出している文（重複して送らないため）。
+  /// 通知欄の常駐表示・Live Activity に出している文（重複して送らないため）。
   String? _latestNoticeLine;
 
   /// 参加グループで最後に届いた他人のお知らせ（訓練用テストは除く）。

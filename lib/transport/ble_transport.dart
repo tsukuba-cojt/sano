@@ -254,7 +254,7 @@ class BleTransport implements Transport {
     return allowed ?? true;
   }
 
-  /// 最後に届いたお知らせを、通知欄の常駐表示（Android）に出す。null で既定の文に戻す。
+  /// 最後に届いたお知らせを、通知欄の常駐表示（Android）・Live Activity（iPhone）に出す。null で既定の文に戻す。
   Future<void> setLatestNotice(String? text) async {
     await _guard<void>(
       'latestNotice',
