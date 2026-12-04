@@ -21,6 +21,18 @@ class Shown {
 
 class RecordingPlatform extends NoopPlatformActions {
   final List<Shown> shown = <Shown>[];
+  final List<bool> alarms = <bool>[];
+  final List<bool> keepScreenOn = <bool>[];
+
+  @override
+  Future<void> setSosAlarm(bool on) async {
+    alarms.add(on);
+  }
+
+  @override
+  Future<void> setKeepScreenOn(bool on) async {
+    keepScreenOn.add(on);
+  }
 
   @override
   Future<void> showNotice({
@@ -77,6 +89,87 @@ void main() {
     await radio.settle();
     await radio.elapse(const Duration(seconds: 5));
   }
+
+  test('長押しの SOS: 登録した内容で受け付ける全グループへ送り、書き足し・取り消し・音ができる', () async {
+    final hq = await make('HQ', 1);
+    final hq2 = await make('HQ2', 4);
+    final platform = RecordingPlatform();
+    final b = await make('B', 2, platform: platform);
+    final g = await hq.createGroup(
+      name: '〇〇市 防災',
+      membersCanPost: false,
+      acceptsHelp: true,
+    );
+    final g2 = await hq2.createGroup(
+      name: '△△町内会',
+      membersCanPost: true,
+      acceptsHelp: true,
+    );
+    await b.joinGroup(g.code);
+    await b.joinGroup(g2.code);
+    expect(b.canSendQuickSos, isFalse); // group_info が届くまでは送れない
+    expect(await b.sendQuickSos(), 0);
+    await meet('B', 'HQ');
+    await meet('B', 'HQ2');
+    expect(b.canSendQuickSos, isTrue);
+
+    // 名前は SOS 用 → 表示名の順。「名前なし」は送らない。
+    expect(b.sosNameToSend, '');
+    await b.saveSettings(b.settings.copy()..displayName = '3班 佐藤');
+    expect(b.sosNameToSend, '3班 佐藤');
+    await b.saveSettings(
+      b.settings.copy()
+        ..sosName = '佐藤 一郎'
+        ..sosPlace = '〇〇町2丁目 青い 屋根'
+        ..sosPeople = 3,
+    );
+    expect(b.sosNameToSend, '佐藤 一郎');
+
+    expect(await b.sendQuickSos(), 2);
+    final sent = b.activeSos();
+    expect(sent.map((e) => e.groupId).toSet(), {g.code, g2.code});
+    for (final e in sent) {
+      expect(e.info.type, ReportType.sos);
+      expect(e.info.people, 3);
+      expect(e.body.senderName, '佐藤 一郎');
+      expect(e.body.place, '〇〇町2丁目 青い 屋根');
+    }
+    // 続けて押しても 10 分以内は増やさない（届け先は 2 のまま）。
+    expect(await b.sendQuickSos(), 2);
+    expect(b.myReports().length, 2);
+
+    // あとから「けが」「閉じこめ」を足す → 古い SOS は取り消され、新しい 1 件に置き換わる。
+    await b.updateSos(injured: true, conditions: {SosCondition.trapped});
+    final updated = b.activeSos();
+    expect(updated.length, 2);
+    expect(updated.map((e) => e.msgId).toSet().intersection(sent.map((e) => e.msgId).toSet()), isEmpty);
+    expect(updated.first.info.injured, isTrue);
+    expect(updated.first.body.text, '閉じこめられて いる');
+    expect(updated.first.body.title, '【SOS】佐藤 一郎 さんが 助けを 求めて います（3人） けが人 あり');
+    expect(SosCondition.parse(updated.first.body.text), {SosCondition.trapped});
+    expect(b.myReports().length, 2);
+
+    await meet('HQ', 'B');
+    final got = hq.receivedReports();
+    expect(got.length, 1);
+    expect(got.single.body.text, '閉じこめられて いる');
+    expect(hq.unackedSosCount, 1);
+
+    // 音を鳴らす間は画面を点けたまま。
+    await b.setSosAlarm(true);
+    expect(b.sosAlarmOn, isTrue);
+    expect(platform.alarms, [true]);
+    expect(platform.keepScreenOn.last, isTrue);
+
+    // 取り消すと音も止まり、本部の一覧から消える。
+    await b.cancelSos();
+    expect(b.sosAlarmOn, isFalse);
+    expect(platform.alarms, [true, false]);
+    expect(platform.keepScreenOn.last, isFalse);
+    expect(b.activeSos(), isEmpty);
+    await meet('HQ', 'B');
+    expect(hq.receivedReports(), isEmpty);
+  });
 
   test('住民の「無事です」は中継されて本部だけに見え、「受け取りました」が本人に返る', () async {
     final hq = await make('HQ', 1);

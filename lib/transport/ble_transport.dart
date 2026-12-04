@@ -254,6 +254,14 @@ class BleTransport implements Transport {
     return allowed ?? true;
   }
 
+  /// 長押しの SOS の「音を 鳴らす」（3.2 kHz のモールス SOS を繰り返す）を始める・止める。
+  Future<void> setSosAlarm(bool on) async {
+    await _guard<void>(
+      'sosAlarm',
+      () => _methods.invokeMethod<void>('sosAlarm', {'on': on}),
+    );
+  }
+
   /// 最後に届いたお知らせを、通知欄の常駐表示（Android）・Live Activity（iPhone）に出す。null で既定の文に戻す。
   Future<void> setLatestNotice(String? text) async {
     await _guard<void>(

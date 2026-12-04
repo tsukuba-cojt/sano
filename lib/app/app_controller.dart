@@ -166,6 +166,9 @@ class AppSettings {
     this.lastSyncAt,
     this.lastOpenedAt,
     this.developerMode = false,
+    this.sosName = '',
+    this.sosPlace = '',
+    this.sosPeople = 1,
   });
 
   /// 表示名（住民投稿の発信元名）。空なら「名前なし」。
@@ -201,6 +204,15 @@ class AppSettings {
   /// 開発者メニュー（実機テスト用のデータ投入）を出すか（#152）。
   bool developerMode;
 
+  /// SOS で送る名前（前もって登録。空なら表示名、表示名も無ければ名前なし）。
+  String sosName;
+
+  /// SOS で送る場所（町名と目印。番地は書かない）。
+  String sosPlace;
+
+  /// SOS で送る人数（家に いる 人数。0 = 書かない、5 = 5人以上）。
+  int sosPeople;
+
   /// 新しいお知らせを OS の通知で知らせるか（[notificationLevel] の短縮）。
   bool get notificationsEnabled => notificationLevel != NotificationLevel.off;
   set notificationsEnabled(bool v) {
@@ -225,6 +237,9 @@ class AppSettings {
     lastSyncAt: lastSyncAt,
     lastOpenedAt: lastOpenedAt,
     developerMode: developerMode,
+    sosName: sosName,
+    sosPlace: sosPlace,
+    sosPeople: sosPeople,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -240,6 +255,9 @@ class AppSettings {
     'lastSyncAt': lastSyncAt,
     'lastOpenedAt': lastOpenedAt,
     'developerMode': developerMode,
+    'sosName': sosName,
+    'sosPlace': sosPlace,
+    'sosPeople': sosPeople,
   };
 
   static AppSettings fromJson(Map<String, Object?> json) {
@@ -268,6 +286,9 @@ class AppSettings {
       lastSyncAt: json['lastSyncAt'] as int?,
       lastOpenedAt: json['lastOpenedAt'] as int?,
       developerMode: (json['developerMode'] as bool?) ?? false,
+      sosName: (json['sosName'] as String?) ?? '',
+      sosPlace: (json['sosPlace'] as String?) ?? '',
+      sosPeople: ((json['sosPeople'] as num?) ?? 1).toInt().clamp(0, kReportPeopleMax),
     );
   }
 }
@@ -316,6 +337,9 @@ abstract class PlatformActions {
 
   /// 位置情報の「常に」を求める。終わった後の状態を返す。
   Future<BackgroundWake> enableBackgroundWake();
+
+  /// 長押しの SOS の「音を 鳴らす」を始める・止める。
+  Future<void> setSosAlarm(bool on);
 
   /// 最後に届いたお知らせを通知欄の常駐表示（Android）・Live Activity（iPhone）に出す。null で既定の文に戻す。
   Future<void> setLatestNotice(String? text);
@@ -376,6 +400,9 @@ class NoopPlatformActions implements PlatformActions {
 
   @override
   Future<void> setLatestNotice(String? text) async {}
+
+  @override
+  Future<void> setSosAlarm(bool on) async {}
 
   @override
   Future<BackgroundWake> backgroundWakeStatus() async =>
@@ -445,6 +472,9 @@ class BleTransportActions implements PlatformActions {
 
   @override
   Future<void> setLatestNotice(String? text) => _ble.setLatestNotice(text);
+
+  @override
+  Future<void> setSosAlarm(bool on) => _ble.setSosAlarm(on);
 
   @override
   Future<BackgroundWake> backgroundWakeStatus() async =>
@@ -2142,6 +2172,7 @@ class AppController extends ChangeNotifier {
     String name = '',
     String note = '',
     int? inReplyTo,
+    int? replaces,
   }) async {
     final group = _groups.byCode(groupCode);
     if (group == null) {
@@ -2166,7 +2197,9 @@ class AppController extends ChangeNotifier {
       if (e == null || e.info.type != type || e.info.inReplyTo != inReplyTo) {
         continue;
       }
-      if (createdAt - m.envelope.createdAt < type.resendInterval.inSeconds) {
+      // 書き足して送り直す（古い方は取り消す）ときは間隔で止めない。
+      if (replaces == null &&
+          createdAt - m.envelope.createdAt < type.resendInterval.inSeconds) {
         throw ReportTooSoonException(type, m.envelope.createdAt);
       }
     }
@@ -2198,7 +2231,116 @@ class AppController extends ChangeNotifier {
       bodyPlain: body.encode(),
     );
     await node.publish(envelope);
+    if (replaces != null) {
+      await retract(replaces);
+    }
     return envelope;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 長押しの SOS（docs/04 §4.7a）
+  // ---------------------------------------------------------------------------
+
+  /// SOS で送る名前（設定の SOS 用の名前、空なら表示名。「名前なし」は送らない）。
+  String get sosNameToSend {
+    final own = _settings.sosName.trim();
+    if (own.isNotEmpty) {
+      return own;
+    }
+    final display = _settings.displayName.trim();
+    return display == kDefaultDisplayName ? '' : display;
+  }
+
+  /// 長押しの SOS を送れるか（「住民からの 知らせを 受け付ける」グループに参加している）。
+  bool get canSendQuickSos => reportGroups.isNotEmpty;
+
+  /// 自分が出して、まだ有効な SOS（グループごとに最新の 1 件、新しい順）。
+  List<ReportEntry> activeSos() {
+    final seen = <int>{};
+    return [
+      for (final e in myReports())
+        if (e.info.type == ReportType.sos &&
+            e.info.inReplyTo == null &&
+            !e.expired &&
+            seen.add(e.groupId))
+          e,
+    ];
+  }
+
+  /// 長押しの SOS。「住民からの 知らせを 受け付ける」すべてのグループへ、設定に
+  /// 登録した名前・場所・人数で送る。10 分以内に送ったグループには送り直さない。
+  /// 届け先になった（送った・送ってあった）グループの数を返す。
+  Future<int> sendQuickSos() async {
+    var covered = 0;
+    for (final g in reportGroups) {
+      try {
+        await sendReport(
+          groupCode: g.code,
+          type: ReportType.sos,
+          people: _settings.sosPeople,
+          name: sosNameToSend,
+          place: _settings.sosPlace,
+        );
+        covered++;
+      } on ReportTooSoonException {
+        covered++;
+      }
+    }
+    return covered;
+  }
+
+  /// 送った SOS に「けが」「閉じこめ」などを書き足して送り直す（古い SOS は取り消す）。
+  Future<void> updateSos({
+    required bool injured,
+    required Set<SosCondition> conditions,
+  }) async {
+    final note = SosCondition.noteOf(
+      SosCondition.values.where(conditions.contains),
+    );
+    for (final e in activeSos()) {
+      if (e.info.injured == injured && e.body.text == note) {
+        continue;
+      }
+      await sendReport(
+        groupCode: e.groupId,
+        type: ReportType.sos,
+        people: e.info.people,
+        name: e.body.senderName,
+        place: e.body.place,
+        note: note,
+        injured: injured,
+        replaces: e.msgId,
+      );
+    }
+  }
+
+  bool _sosAlarmOn = false;
+
+  /// 「音を 鳴らす」中か。
+  bool get sosAlarmOn => _sosAlarmOn;
+
+  /// 居場所を知らせる音を鳴らす・止める。鳴らしている間は画面を点けたままにする
+  /// （iPhone は画面が消えると音が止まるため）。
+  Future<void> setSosAlarm(bool on) async {
+    if (_sosAlarmOn == on) {
+      return;
+    }
+    _sosAlarmOn = on;
+    notifyListeners();
+    await _platform?.setSosAlarm(on);
+    if (on) {
+      await _platform?.setKeepScreenOn(true);
+    } else if (!_settings.relayMode && _keepScreenOnUntil == null) {
+      await _platform?.setKeepScreenOn(false);
+    }
+  }
+
+  /// 出している SOS をすべて取り消す（まちがい・もう 大丈夫）。
+  Future<void> cancelSos() async {
+    await setSosAlarm(false);
+    for (final e in activeSos()) {
+      await retract(e.msgId);
+    }
   }
 
   /// 中継キャッシュから消えても、本部の受信記録から詳細を開ける。

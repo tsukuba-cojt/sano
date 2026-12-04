@@ -84,6 +84,7 @@ MethodChannel: `jp.kairanban/ble`、EventChannel: `jp.kairanban/ble/events`。
 | `requestBatteryOptimizationExemption` | なし | `bool` | Android のみ。iOS は true を返す |
 | `openAppSettings` | なし | なし | OS の設定画面を開く |
 | `noteReceived` | `{at: int}`（Unix ミリ秒） | なし | お知らせを受け取った。iOS は Live Activity の「最後に 受け取ったのは …」に使う（更新は 15 分に 1 回程度に間引く）。Android・未対応環境は何もしない |
+| `sosAlarm` | `{on: bool}` | なし | 長押しの SOS の「音を 鳴らす」。3.2 kHz でモールスの SOS を繰り返す。Android は `SosAlarm`（AudioTrack・USAGE_ALARM、鳴らす間だけアラーム音量を最大にして戻す）、iOS・macOS は `SosAlarm`（AVAudioEngine、iOS は playback カテゴリでマナーモードでも鳴る） |
 | `latestNotice` | `{text: String?}` | なし | 最後に届いたお知らせ「最新: 見出し（午後3時10分）」（null で消す）。Android は常駐通知の本文、iOS は Live Activity にすぐ出す。自分の投稿・テスト封筒は除く。macOS は何もしない |
 | `requestNotificationPermission` | なし | `bool` | OS の通知権限を要求（Android 13+: POST_NOTIFICATIONS、iOS: `UNUserNotificationCenter.requestAuthorization([.alert, .sound, .badge])`）。許可済み・Android 12 以下は要求せず true。画面が無い（Android で Activity 未接続）なら false |
 | `showNotice` | `{id: int, title: String, body: String, groupCode: int, importance: "urgent"\|"important"\|"normal", msgId?: int}` | なし | 新しいお知らせの OS ローカル通知を出す。`id` は msg_id の下位 31 ビット（同じ id は置き換える。続けて届いた分を「N 件」に更新するため）。`importance` でチャネルと割り込みレベルを選ぶ（Android: urgent = IMPORTANCE_HIGH・振動 3 回、important = DEFAULT、normal = LOW。iOS: timeSensitive / active / passive。午後 10 時〜午前 6 時は urgent だけ音）。`msgId` があればタップでその詳細を開く。Dart 側の既定は important。前面かどうかの判定は Dart 側が行い、前面では呼ばない（v2: C05） |
