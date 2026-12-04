@@ -10,5 +10,7 @@ struct KairanActivityAttributes: ActivityAttributes {
   struct ContentState: Codable, Hashable {
     /// 最後にお知らせを受け取った時刻。まだ受け取っていなければ nil。
     var lastReceivedAt: Date?
+    /// 最後に届いたお知らせ「最新: 見出し（午後3時10分）」（Android の常駐通知と同じ文）。無ければ nil。
+    var latestNotice: String? = nil
   }
 }

@@ -245,7 +245,11 @@ final class BleBridge: NSObject, FlutterStreamHandler {
       #endif
 
     case "latestNotice":
-      // Android の常駐通知だけが使う。iPhone・Mac は何もしない。
+      // 最後に届いたお知らせ（「最新: 見出し（午後3時10分）」、null で消す）。
+      // Android は常駐通知、iPhone は Live Activity に出す。Mac は何もしない。
+      #if os(iOS)
+      liveActivity.setLatestNotice(args["text"] as? String)
+      #endif
       result(nil)
 
     case "notificationsAllowed":
