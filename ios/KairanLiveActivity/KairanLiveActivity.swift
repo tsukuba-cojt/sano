@@ -36,7 +36,7 @@ struct KairanActivityView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text("回覧板")
+      Text("まちづて")
         .font(.system(size: 22, weight: .bold))
         .foregroundColor(KairanPalette.blue)
       Text("近くの人と 交換中")
@@ -65,7 +65,7 @@ struct KairanLiveActivity: Widget {
             .foregroundColor(.white)
         }
       } compactLeading: {
-        Text("回覧板")
+        Text("まちづて")
           .font(.system(size: 14, weight: .bold))
       } compactTrailing: {
         if let at = context.state.lastReceivedAt {

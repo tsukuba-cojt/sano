@@ -648,7 +648,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 behavior: HitTestBehavior.opaque,
                 onTap: _onVersionTap,
                 child: const Text(
-                  '回覧板 バージョン $kAppVersionLabel',
+                  'まちづて バージョン $kAppVersionLabel',
                   style: KairanTextStyles.body,
                 ),
               ),
@@ -722,7 +722,7 @@ class _BackgroundWakeBox extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         const Text(
-          'アプリを 上に スワイプして 閉じても、近くに Android の 回覧板が 来ると 起きて 受け取ります。'
+          'アプリを 上に スワイプして 閉じても、近くに Android の まちづてが 来ると 起きて 受け取ります。'
           '位置情報を「常に」に する 必要が あります。場所は 記録も 送信も しません。',
           style: KairanTextStyles.meta,
         ),
@@ -735,7 +735,7 @@ class _BackgroundWakeBox extends StatelessWidget {
             )
           else ...[
             const Text(
-              'スマホの 設定 →「回覧板」→「位置情報」で「常に」を 選んでください。',
+              'スマホの 設定 →「まちづて」→「位置情報」で「常に」を 選んでください。',
               style: KairanTextStyles.meta,
             ),
             const SizedBox(height: 8),
