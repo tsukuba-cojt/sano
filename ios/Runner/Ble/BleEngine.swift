@@ -353,7 +353,7 @@ final class BleEngine: NSObject {
       if self.activity == nil {
         self.activity = ProcessInfo.processInfo.beginActivity(
           options: [.userInitiatedAllowingIdleSystemSleep],
-          reason: "回覧板のすれ違い通信")
+          reason: "まちづてのすれ違い通信")
       }
       #endif
       self.ensureManagersOnQueue()

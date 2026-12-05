@@ -372,7 +372,7 @@ final class DeviceActions: NSObject {
     if on {
       if activity == nil {
         activity = ProcessInfo.processInfo.beginActivity(
-          options: [.idleDisplaySleepDisabled, .userInitiated], reason: "回覧板 中継役")
+          options: [.idleDisplaySleepDisabled, .userInitiated], reason: "まちづて 中継役")
       }
     } else if let current = activity {
       ProcessInfo.processInfo.endActivity(current)

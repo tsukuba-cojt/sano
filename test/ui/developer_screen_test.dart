@@ -44,7 +44,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('開発者メニュー'), findsNothing);
-    final version = find.text('回覧板 バージョン $kAppVersionLabel');
+    final version = find.text('まちづて バージョン $kAppVersionLabel');
     await tester.scrollUntilVisible(
       version,
       300,

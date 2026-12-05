@@ -55,7 +55,7 @@ class _KairanAppState extends State<KairanApp> with WidgetsBindingObserver {
     final controller = widget.controller;
     final theme = buildKairanTheme();
     return MaterialApp(
-      title: '回覧板',
+      title: 'まちづて',
       debugShowCheckedModeBanner: false,
       theme: theme,
       darkTheme: theme,
@@ -101,7 +101,7 @@ class KairanStartupErrorApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '回覧板',
+      title: 'まちづて',
       debugShowCheckedModeBanner: false,
       theme: buildKairanTheme(),
       locale: const Locale('ja'),
@@ -112,7 +112,7 @@ class KairanStartupErrorApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       home: Scaffold(
-        appBar: AppBar(title: const Text('回覧板')),
+        appBar: AppBar(title: const Text('まちづて')),
         body: ListView(
           padding: const EdgeInsets.all(KairanSizes.pagePadding),
           children: [

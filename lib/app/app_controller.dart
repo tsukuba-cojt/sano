@@ -61,7 +61,7 @@ const int kLowBatteryPercent = 20;
 const int kLowBatteryRecoverPercent = 50;
 
 /// 月 1 回の確認通知の文面（C07）。
-const String kMonthlyReminderTitle = '回覧板の 確認です。災害では ありません';
+const String kMonthlyReminderTitle = 'まちづての 確認です。災害では ありません';
 const String kMonthlyReminderBody = '開いて 動いているか 確かめてください';
 
 /// 「受け取りました」（ack）の有効期間の上限（元の知らせの期限 + 24 時間、最大 72 時間）。

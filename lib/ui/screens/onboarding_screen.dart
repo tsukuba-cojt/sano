@@ -191,7 +191,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     switch (_step) {
       case _stepIntro:
         return const [
-          Text('回覧板', style: KairanTextStyles.screenTitle),
+          Text('まちづて', style: KairanTextStyles.screenTitle),
           SizedBox(height: 16),
           Text(
             'このアプリは、近くのスマホと Bluetooth で お知らせを 交換します。インターネットは 使いません。届くまで 時間が かかるので、避難の 呼びかけは 防災無線や ラジオでも 確かめてください。',
