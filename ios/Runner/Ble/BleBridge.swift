@@ -250,6 +250,15 @@ final class BleBridge: NSObject, FlutterStreamHandler {
       result("unavailable")
       #endif
 
+    case "setBackgroundSearch":
+      // 「画面を 消していても 探す」（位置情報で背面に起きたまま、iBeacon の測距つき）。
+      // 「常に」・通信中・長持ちでない、がそろったときだけ実際に動く（BeaconWake が決める）。
+      #if os(iOS)
+      let enabled = args["enabled"] as? Bool ?? true
+      (UIApplication.shared.delegate as? AppDelegate)?.beaconWake.setSearchPreferred(enabled)
+      #endif
+      result(nil)
+
     case "latestNotice":
       // 最後に届いたお知らせ（「最新: 見出し（午後3時10分）」、null で消す）。
       // Android は常駐通知、iPhone は Live Activity に出す。Mac は何もしない。

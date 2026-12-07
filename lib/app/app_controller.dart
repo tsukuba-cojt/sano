@@ -169,6 +169,7 @@ class AppSettings {
     this.sosName = '',
     this.sosPlace = '',
     this.sosPeople = 1,
+    this.backgroundSearch = true,
   });
 
   /// 表示名（住民投稿の発信元名）。空なら「名前なし」。
@@ -213,6 +214,10 @@ class AppSettings {
   /// SOS で送る人数（家に いる 人数。0 = 書かない、5 = 5人以上）。
   int sosPeople;
 
+  /// iPhone の「画面を 消していても 探す」（位置情報で背面に起きたまま、iBeacon の測距つき）。
+  /// 位置情報が「常に」のときだけ働き、長持ちのあいだは止まる。既定は探す。
+  bool backgroundSearch;
+
   /// 新しいお知らせを OS の通知で知らせるか（[notificationLevel] の短縮）。
   bool get notificationsEnabled => notificationLevel != NotificationLevel.off;
   set notificationsEnabled(bool v) {
@@ -240,6 +245,7 @@ class AppSettings {
     sosName: sosName,
     sosPlace: sosPlace,
     sosPeople: sosPeople,
+    backgroundSearch: backgroundSearch,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -258,6 +264,7 @@ class AppSettings {
     'sosName': sosName,
     'sosPlace': sosPlace,
     'sosPeople': sosPeople,
+    'backgroundSearch': backgroundSearch,
   };
 
   static AppSettings fromJson(Map<String, Object?> json) {
@@ -289,6 +296,7 @@ class AppSettings {
       sosName: (json['sosName'] as String?) ?? '',
       sosPlace: (json['sosPlace'] as String?) ?? '',
       sosPeople: ((json['sosPeople'] as num?) ?? 1).toInt().clamp(0, kReportPeopleMax),
+      backgroundSearch: (json['backgroundSearch'] as bool?) ?? true,
     );
   }
 }
@@ -337,6 +345,9 @@ abstract class PlatformActions {
 
   /// 位置情報の「常に」を求める。終わった後の状態を返す。
   Future<BackgroundWake> enableBackgroundWake();
+
+  /// iPhone の「画面を 消していても 探す」を利用者が選んでいるかを伝える（iPhone 以外は何もしない）。
+  Future<void> setBackgroundSearch(bool enabled);
 
   /// 長押しの SOS の「音を 鳴らす」を始める・止める。
   Future<void> setSosAlarm(bool on);
@@ -413,6 +424,9 @@ class NoopPlatformActions implements PlatformActions {
       BackgroundWake.unavailable;
 
   @override
+  Future<void> setBackgroundSearch(bool enabled) async {}
+
+  @override
   Future<void> showNotice({
     required int id,
     required String title,
@@ -483,6 +497,10 @@ class BleTransportActions implements PlatformActions {
   @override
   Future<BackgroundWake> enableBackgroundWake() async =>
       BackgroundWake.parse(await _ble.enableBackgroundWake());
+
+  @override
+  Future<void> setBackgroundSearch(bool enabled) =>
+      _ble.setBackgroundSearch(enabled);
 
   @override
   Future<void> showNotice({
@@ -816,6 +834,7 @@ class AppController extends ChangeNotifier {
     unawaited(_applyReminderSetting());
     unawaited(refreshNotificationPermission());
     unawaited(refreshBackgroundWake());
+    unawaited(_platform?.setBackgroundSearch(_settings.backgroundSearch));
     if (_settings.relayMode) {
       unawaited(_platform?.setKeepScreenOn(true));
     }
@@ -1691,6 +1710,9 @@ class AppController extends ChangeNotifier {
     if (previous.notificationLevel != _settings.notificationLevel) {
       unawaited(_applyReminderSetting());
     }
+    if (previous.backgroundSearch != _settings.backgroundSearch) {
+      unawaited(_platform?.setBackgroundSearch(_settings.backgroundSearch));
+    }
     notifyListeners();
   }
 
@@ -1893,6 +1915,14 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// iPhone の「画面を 消していても 探す」が今 動いているか（表示用）。位置情報が「常に」で、
+  /// 利用者が選び、通信中で、長持ちでないとき（ネイティブの BeaconWake と同じ条件）。
+  bool get backgroundSearchActive =>
+      _backgroundWake == BackgroundWake.on &&
+      _settings.backgroundSearch &&
+      (_node?.running ?? false) &&
+      !_effectiveLowPower;
 
   /// 設定の「アプリを 閉じても 受け取る」から。まだ聞いていなければ OS が聞く。
   /// 「使用中のみ」や断られたときは、画面が スマホの 設定を 開く 案内を出す。

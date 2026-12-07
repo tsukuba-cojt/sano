@@ -5,6 +5,7 @@ let kMaxAttributeLength = 512
 import Foundation
 import os
 #if os(iOS)
+import CoreLocation
 import UIKit
 #endif
 
@@ -67,6 +68,23 @@ final class BleEngine: NSObject {
   /// 背面でスキャンをかけ直す間隔。背面のスキャンは同じ相手を 1 回しか知らせないので、
   /// BLE イベントで起きたときに古ければかけ直し、近くにいる相手を知らせ直させる。
   private static let backgroundScanRefresh: TimeInterval = 30
+  /// 「画面を 消していても 探す」（位置情報で背面に起きたまま）のとき、背面でスキャンを
+  /// かけ直す間隔。背面のスキャンは同じ相手を 1 回しか知らせないため、かけ直して近くの相手を
+  /// 知らせ直させ、Dart の再同期（60 秒以内に見えた相手）に乗せる。
+  private static let aliveScanRefresh: TimeInterval = 30
+  /// 背面のかけ直しを診断ログに出す間隔（回数）。毎回だと記録が埋まる。
+  private static let aliveScanLogEvery = 20
+  #if os(iOS)
+  /// 前面のときの広告の時分割（docs/02_protocol.md §1）。本来の広告（サービス UUID）を
+  /// `serviceSlot` 秒、iBeacon を `beaconSlot` 秒、交互に出す。iOS は 2 つを同時に出せない
+  /// （iBeacon が広告パケットを使い切る）。iBeacon は、近くで終了している iPhone を領域監視で
+  /// 起こすための合図（Android は 2 本目の広告で常に出している）。
+  private static let serviceSlot: TimeInterval = 9
+  private static let beaconSlot: TimeInterval = 3
+  /// iBeacon（docs/02_protocol.md §1。major 0、minor 0、1 m で -59 dBm）。
+  static let beaconUUID = UUID(uuidString: "D6F98894-6EFB-4826-8E17-F7DD7152327A")!
+  private static let beaconMeasuredPower: NSNumber = -59
+  #endif
   /// Dart の start が届く前（状態復元の起動）にも動き続けるための保存キー。
   private static let savedRunningKey = "jp.kairanban.ble.running"
   private static let savedLowPowerKey = "jp.kairanban.ble.lowPower"
@@ -125,6 +143,24 @@ final class BleEngine: NSObject {
   private var scanning = false
   private var advertising = false
   private var advertisingPending = false
+
+  /// 動作中か・長持ちかが変わったときの知らせ先（queue 上）。iPhone の「画面を 消していても
+  /// 探す」（AppDelegate の BeaconWake）が、通信していないときと長持ちのときに止めるために使う。
+  private var onRunState: ((_ running: Bool, _ lowPower: Bool) -> Void)?
+
+  /// 位置情報の背面更新でアプリが起きたままか（BeaconWake から）。起きたままなら背面でも
+  /// タイマーが動くので、スキャンを定期的にかけ直す。
+  private var backgroundAlive = false
+  private var aliveScanTimer: DispatchSourceTimer?
+  private var aliveScanCount = 0
+
+  #if os(iOS)
+  /// 前面の時分割で、いま（または開始待ちの）広告が iBeacon か。
+  private var advertisingBeacon = false
+  private var beaconTimer: DispatchSourceTimer?
+  /// iBeacon の広告を OS に断られた。この起動の間は時分割をやめる（失敗の記録を繰り返さない）。
+  private var beaconRefused = false
+  #endif
   private var serviceAdded = false
   private var serviceAddPending = false
 
@@ -265,14 +301,20 @@ final class BleEngine: NSObject {
       self.updateDutyCycle()
       // 前面では同じ相手を繰り返し知らせるスキャンに切り替える
       self.restartScan(reason: "前面")
+      self.updateAliveScan()
+      self.updateBeaconCycle()
     }
   }
 
   @objc private func appWillResignActive() {
     queue.async {
       self.inForeground = false
+      // iOS 14 以降、背面では新しい広告を始められない。まだ前面（inactive）のうちに
+      // iBeacon から本来の広告へ戻しておく（背面では OS が overflow 領域へ移す）。
+      self.updateBeaconCycle()
       self.updateDutyCycle()
       self.restartScan(reason: "背面")
+      self.updateAliveScan()
     }
   }
   #endif
@@ -310,6 +352,42 @@ final class BleEngine: NSObject {
         handler(event)
       }
     }
+  }
+
+  /// 動作中か・長持ちかの知らせ先を設定する（どのスレッドからでもよい）。今の状態もすぐ知らせる。
+  func setRunStateHandler(_ handler: ((_ running: Bool, _ lowPower: Bool) -> Void)?) {
+    queue.async {
+      self.onRunState = handler
+      handler?(self.running, self.lowPower)
+    }
+  }
+
+  /// 位置情報の背面更新でアプリが起きたままになった / やめた（BeaconWake から）。
+  func setBackgroundAlive(_ alive: Bool) {
+    queue.async {
+      guard self.backgroundAlive != alive else { return }
+      self.backgroundAlive = alive
+      self.log(alive
+        ? "背面: 位置情報で 起きたまま 探す（iBeacon の測距つき）"
+        : "背面: 起きたまま 探すのを やめる")
+      self.updateAliveScan()
+    }
+  }
+
+  /// iBeacon の測距で見えた台数（Android と、アプリを開いている iPhone）。0 ↔ 1 以上の変化だけ記録する。
+  func noteBeaconsInRange(_ count: Int) {
+    queue.async {
+      let now = count > 0
+      guard now != self.beaconsInRange else { return }
+      self.beaconsInRange = now
+      self.log(now ? "iBeacon: 近くに まちづての 端末（\(count) 台）" : "iBeacon: 近くに 見えなくなった")
+    }
+  }
+
+  private var beaconsInRange = false
+
+  private func notifyRunState() {
+    onRunState?(running, lowPower)
   }
 
   // MARK: - 公開 API（任意のスレッド）
@@ -361,7 +439,10 @@ final class BleEngine: NSObject {
       self.updateDutyCycle()
       self.updatePeripheral()
       self.ensurePendingConnectsForKnownPeers()
+      self.updateAliveScan()
+      self.updateBeaconCycle()
       self.emitState()
+      self.notifyRunState()
       self.log("start: lowPower=\(lowPower)")
     }
   }
@@ -377,7 +458,13 @@ final class BleEngine: NSObject {
     queue.async {
       self.lowPower = value
       self.log("lowPower=\(value)")
+      if self.running {
+        // 状態復元の起動でも同じ長持ちで続けられるように残す
+        self.saveRunning()
+      }
       self.updateDutyCycle()
+      self.updateBeaconCycle()
+      self.notifyRunState()
     }
   }
 
@@ -420,12 +507,40 @@ final class BleEngine: NSObject {
   }
 
   /// スキャンをかけ直す（重複の設定を変える・近くの相手を知らせ直させる）。
-  private func restartScan(reason: String) {
+  private func restartScan(reason: String, quiet: Bool = false) {
     guard scanning, let central = central, central.state == .poweredOn else { return }
     central.stopScan()
     scanning = false
-    log("scan: かけ直し（\(reason)）")
-    updateScanning()
+    if !quiet {
+      log("scan: かけ直し（\(reason)）")
+    }
+    updateScanning(quiet: quiet)
+  }
+
+  /// 起きたままの背面で、スキャンを定期的にかけ直すタイマーを始める / 止める（queue 上）。
+  private func updateAliveScan() {
+    let want = backgroundAlive && running && !inForeground
+    if want {
+      guard aliveScanTimer == nil else { return }
+      let timer = DispatchSource.makeTimerSource(queue: queue)
+      timer.schedule(
+        deadline: .now() + BleEngine.aliveScanRefresh, repeating: BleEngine.aliveScanRefresh)
+      timer.setEventHandler { [weak self] in self?.onAliveScanTick() }
+      timer.resume()
+      aliveScanTimer = timer
+      aliveScanCount = 0
+    } else if let timer = aliveScanTimer {
+      timer.cancel()
+      aliveScanTimer = nil
+    }
+  }
+
+  private func onAliveScanTick() {
+    aliveScanCount += 1
+    if aliveScanCount % BleEngine.aliveScanLogEvery == 1 {
+      log("背面: 起きたまま 探しています（\(aliveScanCount) 回目の かけ直し）")
+    }
+    restartScan(reason: "背面の 探し直し", quiet: true)
   }
 
   /// 背面で BLE イベントにより起きたとき、スキャンが古ければかけ直す。
@@ -560,6 +675,13 @@ final class BleEngine: NSObject {
     dutyTimer?.cancel()
     dutyTimer = nil
     scanPaused = false
+    aliveScanTimer?.cancel()
+    aliveScanTimer = nil
+    #if os(iOS)
+    beaconTimer?.cancel()
+    beaconTimer = nil
+    advertisingBeacon = false
+    #endif
     for link in Array(centralLinks.values) {
       closeCentralLink(link, reason: "stopped")
     }
@@ -591,13 +713,14 @@ final class BleEngine: NSObject {
     discovered.removeAll()
     emitState()
     if wasRunning {
+      notifyRunState()
       log("stop")
     }
   }
 
   // MARK: central: スキャン・接続
 
-  private func updateScanning() {
+  private func updateScanning(quiet: Bool = false) {
     guard let central = central else { return }
     let shouldScan = running && central.state == .poweredOn && !scanPaused
     if shouldScan && !scanning {
@@ -608,7 +731,9 @@ final class BleEngine: NSObject {
         options: [CBCentralManagerScanOptionAllowDuplicatesKey: inForeground])
       scanning = true
       lastScanStart = Date()
-      log("scan: 開始")
+      if !quiet {
+        log("scan: 開始")
+      }
     } else if !shouldScan && scanning {
       if central.state == .poweredOn {
         central.stopScan()
@@ -869,8 +994,7 @@ final class BleEngine: NSObject {
         manager.add(newService)
       } else if serviceAdded && !advertising && !advertisingPending {
         advertisingPending = true
-        // 広告には Service UUID のみ（Local Name なし）
-        manager.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [serviceUUID]])
+        manager.startAdvertising(currentAdvertisement())
       }
     } else if manager.state == .poweredOn {
       if advertising || advertisingPending {
@@ -880,6 +1004,81 @@ final class BleEngine: NSObject {
         log("advertise: 停止")
       }
     }
+  }
+
+  /// 広告の中身。ふだんは Service UUID のみ（Local Name なし）。前面の時分割で iBeacon の番なら iBeacon。
+  private func currentAdvertisement() -> [String: Any] {
+    #if os(iOS)
+    if advertisingBeacon, let beacon = BleEngine.beaconAdvertisement() {
+      return beacon
+    }
+    #endif
+    return [CBAdvertisementDataServiceUUIDsKey: [serviceUUID]]
+  }
+
+  #if os(iOS)
+  /// iBeacon の広告データ（CoreLocation が組み立てる）。
+  private static func beaconAdvertisement() -> [String: Any]? {
+    let region = CLBeaconRegion(uuid: beaconUUID, major: 0, minor: 0, identifier: "jp.kairanban.beacon.tx")
+    return region.peripheralData(withMeasuredPower: beaconMeasuredPower) as? [String: Any]
+  }
+
+  /// 前面の時分割（本来の広告 9 秒 / iBeacon 3 秒）を状態に合わせて始める / 止める（queue 上）。
+  /// 前面・動作中・長持ちでない・サービス追加済みのときだけ回す。止めるときは本来の広告へ戻す。
+  private func updateBeaconCycle() {
+    let want = running && inForeground && !lowPower && serviceAdded && !beaconRefused
+      && peripheralManager?.state == .poweredOn
+    if want {
+      guard beaconTimer == nil else { return }
+      let timer = DispatchSource.makeTimerSource(queue: queue)
+      timer.setEventHandler { [weak self] in self?.onBeaconTimer() }
+      timer.schedule(deadline: .now() + BleEngine.serviceSlot)
+      timer.resume()
+      beaconTimer = timer
+      log("advertise: 前面では iBeacon も 出す（\(Int(BleEngine.serviceSlot)) 秒 / \(Int(BleEngine.beaconSlot)) 秒）")
+    } else {
+      if let timer = beaconTimer {
+        timer.cancel()
+        beaconTimer = nil
+        log("advertise: iBeacon を やめる")
+      }
+      if advertisingBeacon {
+        switchAdvertisement(toBeacon: false)
+      }
+    }
+  }
+
+  private func onBeaconTimer() {
+    guard let timer = beaconTimer else { return }
+    let toBeacon = !advertisingBeacon
+    switchAdvertisement(toBeacon: toBeacon)
+    timer.schedule(deadline: .now() + (toBeacon ? BleEngine.beaconSlot : BleEngine.serviceSlot))
+  }
+
+  /// 広告を本来の広告 ↔ iBeacon に切り替える。接続中のリンクには影響しない。
+  private func switchAdvertisement(toBeacon: Bool) {
+    advertisingBeacon = toBeacon
+    guard running, serviceAdded, let manager = peripheralManager, manager.state == .poweredOn else {
+      return
+    }
+    if manager.isAdvertising || advertisingPending {
+      manager.stopAdvertising()
+    }
+    advertisingPending = true
+    manager.startAdvertising(currentAdvertisement())
+  }
+  #else
+  /// Mac は iBeacon を出さない（CoreLocation の iBeacon 広告データが無い）。
+  private func updateBeaconCycle() {}
+  #endif
+
+  /// いま（または開始待ちの）広告が前面の時分割の iBeacon か（Mac は常に false）。
+  private var isBeaconSlot: Bool {
+    #if os(iOS)
+    return advertisingBeacon
+    #else
+    return false
+    #endif
   }
 
   private func openPeripheralLink(for central: CBCentral) {
@@ -1218,6 +1417,9 @@ extension BleEngine: CBPeripheralManagerDelegate {
       advertisingPending = false
       serviceAdded = false
       serviceAddPending = false
+      #if os(iOS)
+      updateBeaconCycle()
+      #endif
       for link in Array(peripheralLinks.values) {
         closePeripheralLink(link, reason: "poweredOff")
       }
@@ -1262,18 +1464,35 @@ extension BleEngine: CBPeripheralManagerDelegate {
     serviceAdded = true
     log("service: 追加")
     updatePeripheral()
+    #if os(iOS)
+    updateBeaconCycle()
+    #endif
   }
 
   func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
     advertisingPending = false
+    let was = advertising
+    let beacon = isBeaconSlot
     if let error = error {
       advertising = false
-      log("advertise: 失敗 \(error.localizedDescription)")
+      log("advertise: 失敗\(beacon ? "（iBeacon）" : "") \(error.localizedDescription)")
+      #if os(iOS)
+      if beacon {
+        // iBeacon を出せない。時分割をやめて本来の広告に戻す
+        beaconRefused = true
+        updateBeaconCycle()
+      }
+      #endif
     } else {
       advertising = true
-      log("advertise: 開始")
+      // 前面の時分割では 6 秒に 1 回切り替わるので、状態が変わったときだけ記録する
+      if !was {
+        log("advertise: 開始")
+      }
     }
-    emitState()
+    if was != advertising {
+      emitState()
+    }
   }
 
   func peripheralManager(

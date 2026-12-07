@@ -79,6 +79,14 @@ class FakePlatform extends NoopPlatformActions {
     return wake = wakeAfterAsk;
   }
 
+  /// 「画面を 消していても 探す」としてネイティブへ伝えた値。
+  final List<bool> backgroundSearch = <bool>[];
+
+  @override
+  Future<void> setBackgroundSearch(bool enabled) async {
+    backgroundSearch.add(enabled);
+  }
+
   /// 通知欄の常駐表示に送った文（Android）。
   final List<String?> latest = <String?>[];
 
@@ -503,6 +511,54 @@ void main() {
     final b = make('B', index: 2);
     await b.init();
     expect(b.backgroundWake, BackgroundWake.unavailable);
+  });
+
+  test('iPhone の「画面を 消していても 探す」は既定で選ばれ、起動時と変更時にネイティブへ伝わる', () async {
+    final kv = MemoryKeyValueStore();
+    final platform = FakePlatform()..wake = BackgroundWake.on;
+    final a = make('A', index: 1, kv: kv, platform: platform);
+    await a.init();
+    await Future<void>.delayed(Duration.zero);
+    expect(a.settings.backgroundSearch, isTrue);
+    expect(platform.backgroundSearch, <bool>[true]);
+    // 通信していないあいだは動かない（表示）。
+    expect(a.backgroundSearchActive, isFalse);
+
+    await a.startMesh();
+    await radio.settle();
+    expect(a.backgroundSearchActive, isTrue);
+
+    // 長持ちのあいだは止まる。
+    await a.saveSettings(a.settings.copy()..lowPowerPreferred = true);
+    expect(a.backgroundSearchActive, isFalse);
+    expect(platform.backgroundSearch, <bool>[true]);
+    await a.saveSettings(a.settings.copy()..lowPowerPreferred = false);
+    expect(a.backgroundSearchActive, isTrue);
+
+    // 「探さない」を選ぶと伝わり、保存される。
+    await a.saveSettings(a.settings.copy()..backgroundSearch = false);
+    expect(platform.backgroundSearch, <bool>[true, false]);
+    expect(a.backgroundSearchActive, isFalse);
+    expect(
+      jsonDecode(kv.snapshot[AppController.settingsKey]!)['backgroundSearch'],
+      isFalse,
+    );
+
+    // 次の起動でも「探さない」のまま伝わる。
+    final platform2 = FakePlatform()..wake = BackgroundWake.on;
+    final b = make('B', index: 1, kv: kv, platform: platform2);
+    await b.init();
+    await Future<void>.delayed(Duration.zero);
+    expect(b.settings.backgroundSearch, isFalse);
+    expect(platform2.backgroundSearch, <bool>[false]);
+
+    // 位置情報が「常に」でなければ動かない。
+    final platform3 = FakePlatform()..wake = BackgroundWake.needsAlways;
+    final c = make('C', index: 3, platform: platform3);
+    await c.init();
+    await c.startMesh();
+    await radio.settle();
+    expect(c.backgroundSearchActive, isFalse);
   });
 
   test('OS 操作は PlatformActions に委譲され、なければ既定値', () async {

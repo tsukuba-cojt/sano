@@ -15,8 +15,10 @@ import UIKit
   /// 利用者が開いて画面のエンジンができたら止める（同じ保存ファイルを 2 つで触らない）。
   private var backgroundEngine: FlutterEngine?
 
-  /// 近くの Android などが出す iBeacon で、終了したアプリを起こし直す（「アプリを 閉じても 受け取る」）。
-  /// 位置情報の「常に」が許可されているときだけ働く。起動のたびに作らないと領域の出来事を受け取れない。
+  /// 近くの Android や、アプリを開いている iPhone が出す iBeacon で、終了したアプリを起こし直す
+  /// （「アプリを 閉じても 受け取る」）。あわせて「画面を 消していても 探す」（位置情報で背面に
+  /// 起きたまま、iBeacon の測距つき）も受け持つ。位置情報の「常に」が許可されているときだけ働く。
+  /// 起動のたびに作らないと領域の出来事を受け取れない。
   let beaconWake = BeaconWake()
   private var wakeTask: UIBackgroundTaskIdentifier = .invalid
 
@@ -38,6 +40,14 @@ import UIKit
       startBackgroundEngine()
     }
     beaconWake.onWake = { [weak self] in self?.wokenByBeacon() }
+    // 「画面を 消していても 探す」は、通信が動いていて長持ちでないときだけ。
+    beaconWake.onKeepAliveChanged = { [weak self] alive in self?.bleEngine?.setBackgroundAlive(alive) }
+    beaconWake.onBeaconsRanged = { [weak self] count in self?.bleEngine?.noteBeaconsInRange(count) }
+    bleEngine?.setRunStateHandler { [weak self] running, lowPower in
+      DispatchQueue.main.async {
+        self?.beaconWake.setBleState(running: running, lowPower: lowPower)
+      }
+    }
     return result
   }
 
@@ -92,14 +102,26 @@ import UIKit
   }
 }
 
-/// 回覧板の iBeacon（docs/02_protocol.md §1）の領域を見張る。
+/// 回覧板の iBeacon（docs/02_protocol.md §1）の領域を見張る。あわせて「画面を 消していても 探す」を受け持つ。
 ///
-/// iOS は、利用者が上に払って終了したアプリを Bluetooth の出来事では起こさないが、
-/// 領域の監視（位置情報の「常に」）では起こし直す。Android の端末は iBeacon も出しているので、
-/// 近づくとこのアプリが起動し、画面なしのエンジンで交換する。電池への影響は小さい
-/// （OS が見張るので、アプリは起きていない）。
+/// **起こし直し**: iOS は、利用者が上に払って終了したアプリを Bluetooth の出来事では起こさないが、
+/// 領域の監視（位置情報の「常に」）では起こし直す。Android の端末は iBeacon を常に出し、アプリを
+/// 開いている iPhone も前面のあいだ時分割で出すので、近づくとこのアプリが起動し、画面なしの
+/// エンジンで交換する。電池への影響は小さい（OS が見張るので、アプリは起きていない）。
+///
+/// **起きたまま探す**（docs/03_architecture.md §4）: iPhone の背面の広告は overflow 領域に入り、
+/// 背面のスキャンは、画面が点いていて（ロック中でもよい）、かつ iBeacon の測距が動いているときしか
+/// それを知らせない（Herald・D. G. Young の実測）。そこで、位置情報の背面更新（いちばん粗い 3 km、
+/// 移動を知らせない）でアプリを止めずに置き、測距を続ける。こうすると、どちらも アプリを 開いて
+/// いない iPhone どうしでも、片方の画面が点いた（通知・時計を見る）ときに見つけて交換できる。
+/// 位置は使わない（受け取って捨てる）。電池を多く使うので、利用者が選んだときだけ、通信が動いていて
+/// 長持ちでないときだけ動かす。大きく移動したとき（基地局が変わったとき）の起こし直しも併せて頼む。
 final class BeaconWake: NSObject, CLLocationManagerDelegate {
   static let uuid = UUID(uuidString: "D6F98894-6EFB-4826-8E17-F7DD7152327A")!
+
+  /// 「画面を 消していても 探す」を利用者が選んでいるか（Dart の設定を写す。既定は選ぶ）。
+  /// 画面なしで起こされたとき、Dart より先に使えるよう保存しておく。
+  private static let searchPreferredKey = "jp.kairanban.backgroundSearch"
 
   private let manager = CLLocationManager()
   private var pending: [(String) -> Void] = []
@@ -107,10 +129,80 @@ final class BeaconWake: NSObject, CLLocationManagerDelegate {
   /// 領域に入った（または画面を点けたときに中にいた）。
   var onWake: (() -> Void)?
 
+  /// 起きたまま探すのを始めた / やめた。
+  var onKeepAliveChanged: ((Bool) -> Void)?
+
+  /// 測距で見えた iBeacon の台数。
+  var onBeaconsRanged: ((Int) -> Void)?
+
+  /// いま起きたまま探しているか。
+  private(set) var keepingAlive = false
+  private var bleRunning = false
+  private var bleLowPower = false
+  private var lastRangedCount = -1
+
+  private lazy var beaconConstraint = CLBeaconIdentityConstraint(uuid: BeaconWake.uuid)
+
   override init() {
     super.init()
     manager.delegate = self
     startMonitoringIfAllowed()
+  }
+
+  /// 「画面を 消していても 探す」を利用者が選んでいるか。
+  var searchPreferred: Bool {
+    UserDefaults.standard.object(forKey: BeaconWake.searchPreferredKey) as? Bool ?? true
+  }
+
+  /// Dart の設定から。
+  func setSearchPreferred(_ value: Bool) {
+    UserDefaults.standard.set(value, forKey: BeaconWake.searchPreferredKey)
+    updateKeepAlive()
+  }
+
+  /// BleEngine の動作中・長持ちが変わった（メインスレッドで呼ぶ）。
+  func setBleState(running: Bool, lowPower: Bool) {
+    bleRunning = running
+    bleLowPower = lowPower
+    updateKeepAlive()
+  }
+
+  /// Info.plist の UIBackgroundModes に location が無いと allowsBackgroundLocationUpdates で落ちる。
+  private static let hasLocationBackgroundMode: Bool = {
+    let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+    return modes.contains("location")
+  }()
+
+  /// 起きたまま探すかを決め直す。「常に」・利用者が選んだ・通信中・長持ちでない、のすべてが要る。
+  private func updateKeepAlive() {
+    let want = searchPreferred && bleRunning && !bleLowPower
+      && manager.authorizationStatus == .authorizedAlways
+      && BeaconWake.hasLocationBackgroundMode
+      && CLLocationManager.isRangingAvailable()
+    if want && !keepingAlive {
+      manager.allowsBackgroundLocationUpdates = true
+      manager.pausesLocationUpdatesAutomatically = false
+      // 位置は使わない。いちばん粗い精度（GPS を使わない）で、移動しても知らせない。
+      manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
+      manager.distanceFilter = CLLocationDistanceMax
+      manager.showsBackgroundLocationIndicator = false
+      manager.startUpdatingLocation()
+      manager.startRangingBeacons(satisfying: beaconConstraint)
+      if CLLocationManager.significantLocationChangeMonitoringAvailable() {
+        // OS に終了させられても、大きく移動したら起こし直してもらう
+        manager.startMonitoringSignificantLocationChanges()
+      }
+      keepingAlive = true
+      lastRangedCount = -1
+      onKeepAliveChanged?(true)
+    } else if !want && keepingAlive {
+      manager.stopRangingBeacons(satisfying: beaconConstraint)
+      manager.stopUpdatingLocation()
+      manager.stopMonitoringSignificantLocationChanges()
+      manager.allowsBackgroundLocationUpdates = false
+      keepingAlive = false
+      onKeepAliveChanged?(false)
+    }
   }
 
   /// "always"（働く）/ "whenInUse"（「常に」が要る）/ "denied" / "notDetermined" / "unavailable"
@@ -157,9 +249,34 @@ final class BeaconWake: NSObject, CLLocationManagerDelegate {
 
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     startMonitoringIfAllowed()
+    updateKeepAlive()
     if manager.authorizationStatus != .notDetermined {
       flush()
     }
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    // 位置は使わない（背面で起きたままでいるためだけに受け取る）。記録も送信もしない。
+  }
+
+  func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    // 位置が取れなくても（圏外・機内モード）起きたままでいられる。止めずに続ける。
+  }
+
+  func locationManager(
+    _ manager: CLLocationManager, didRange beacons: [CLBeacon],
+    satisfying beaconConstraint: CLBeaconIdentityConstraint
+  ) {
+    guard beacons.count != lastRangedCount else { return }
+    lastRangedCount = beacons.count
+    onBeaconsRanged?(beacons.count)
+  }
+
+  func locationManager(
+    _ manager: CLLocationManager, didFailRangingFor beaconConstraint: CLBeaconIdentityConstraint,
+    error: Error
+  ) {
+    onBeaconsRanged?(0)
   }
 
   func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
