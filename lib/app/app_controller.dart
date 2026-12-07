@@ -791,6 +791,10 @@ class AppController extends ChangeNotifier {
       node.onLogLine = transport.nativeLog;
     }
     _node = node;
+    // init より前に前面へ来ていた分（アプリの起動直後）。
+    if (_foreground) {
+      unawaited(node.setForeground(true));
+    }
 
     _store.addListener(_onStoreChanged);
     _inbox.addListener(_onInboxChanged);
@@ -1029,6 +1033,10 @@ class AppController extends ChangeNotifier {
       return;
     }
     _foreground = inForeground;
+    final mesh = _node;
+    if (mesh != null) {
+      unawaited(mesh.setForeground(inForeground));
+    }
     if (inForeground) {
       _cancelPendingNotification();
       _settings.lastOpenedAt = _now();

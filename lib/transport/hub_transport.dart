@@ -128,6 +128,9 @@ class HubTransport implements Transport {
   }
 
   @override
+  Future<void> setForeground(bool inForeground) async {}
+
+  @override
   Future<void> connect(String peerId) async {
     if (_socket == null) {
       _log('connect($peerId): ハブに接続していません');

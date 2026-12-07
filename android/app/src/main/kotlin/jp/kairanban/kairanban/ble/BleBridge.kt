@@ -193,6 +193,10 @@ class BleBridge(private val appContext: Context) :
                     engine.setLowPower(call.argument<Boolean>("lowPower") ?: false)
                     result.success(null)
                 }
+                "setForeground" -> {
+                    engine.setForeground(call.argument<Boolean>("foreground") ?: false)
+                    result.success(null)
+                }
                 "connect" -> {
                     val peerId = call.argument<String>("peerId")
                     if (peerId.isNullOrEmpty()) {

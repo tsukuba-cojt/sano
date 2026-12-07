@@ -43,6 +43,10 @@ class DiagnosticsScreen extends StatefulWidget {
     if (rate != null && s.elapsed.inMilliseconds >= 100) {
       b.write('（${_bytes(rate.round())}/秒）');
     }
+    final setup = s.connectSetup;
+    if (setup != null) {
+      b.write(' 接続まで ${_seconds(setup)}');
+    }
     final first = s.firstMessageAfter;
     if (first != null) {
       b.write(' 最初の 1 件 ${_seconds(first)}');

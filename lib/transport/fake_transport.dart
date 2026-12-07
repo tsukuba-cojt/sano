@@ -407,6 +407,14 @@ class FakeTransport implements Transport {
     _lowPower = lowPower;
   }
 
+  /// 最後に知らされた前面／背面（テスト用）。
+  bool foreground = false;
+
+  @override
+  Future<void> setForeground(bool inForeground) async {
+    foreground = inForeground;
+  }
+
   @override
   Future<void> connect(String peerId) async {
     if (!_running) {

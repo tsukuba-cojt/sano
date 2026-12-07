@@ -179,6 +179,10 @@ final class BleBridge: NSObject, FlutterStreamHandler {
       engine.setLowPower(args["lowPower"] as? Bool ?? false)
       result(nil)
 
+    case "setForeground":
+      // iOS は前面・背面の切り替わりを自分で見てスキャンを変えている（BleEngine）。
+      result(nil)
+
     case "connect":
       guard let peerId = args["peerId"] as? String else {
         result(FlutterError(code: "badArgs", message: "peerId がありません", details: nil))
