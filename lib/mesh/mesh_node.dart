@@ -58,6 +58,22 @@ const int kPollIntervalSeconds = 20;
 /// 送信上限で打ち切った同期の続きを始めるまでの秒数。
 const int kContinueDelaySeconds = 2;
 
+/// 大人数のとき、何も新しくない相手との「定期の同期し直し」の間隔を、
+/// 近くの端末 1 台あたりこの秒数ずつ延ばす（20 台までは [kResyncIntervalSeconds] のまま）。
+/// 新しいものがある相手にはこの間隔に関係なくすぐ渡すので、届く速さは変わらない。
+/// 40 台いても 1 台あたりの交換は毎分 20 回ほどに収まり、電波と電池を使い切らない。
+const int kIdleResyncSecondsPerPeer = 3;
+
+/// 定期の同期し直しの間隔の上限（100 台を超えても 5 分に 1 回は確かめる）。
+const int kMaxIdleResyncSeconds = 300;
+
+/// 混み具合を数える範囲。この秒数のうちに HELLO を交わした相手の台数で決める。
+const int kCrowdWindowSeconds = 300;
+
+/// 相手の受け入れ枠が一杯で購読を断られたとき（大人数の場所で起きやすい）の待ち。
+/// 続けて断られるたびにこの秒数ずつ延ばし、[kFailureBackoffSeconds] を上限にする。
+const int kBusyBackoffSeconds = 5;
+
 /// 接続要求が応答なしのまま放置されたとみなす秒数（スロット解放用）。
 const int _stalePendingConnectSeconds = 30;
 
@@ -121,6 +137,7 @@ class SessionStat {
     required this.bytesReceived,
     required this.elapsed,
     this.firstMessageAfter,
+    this.connectSetup,
     this.hasMore = false,
     this.failureReason,
   });
@@ -144,6 +161,10 @@ class SessionStat {
 
   /// 始めてから最初のお知らせを受け取るまでの時間。
   final Duration? firstMessageAfter;
+
+  /// こちらから接続したとき、接続を頼んでから通信路が開くまでの時間
+  /// （相手への接続・MTU・サービスの発見・購読）。相手から来た交換では null。
+  final Duration? connectSetup;
 
   /// 送りきれずに続きがあったか。
   final bool hasMore;
@@ -255,6 +276,13 @@ class MeshNode extends ChangeNotifier {
       <String, ({int at, Set<int> ids})>{};
   final Map<int, SyncSession> _sessions = <int, SyncSession>{};
   final Map<String, int> _pendingConnects = <String, int>{};
+
+  /// 接続を頼んでからの経過（交換の記録の「接続まで」用）。
+  final Map<String, Stopwatch> _connectWatches = <String, Stopwatch>{};
+
+  /// 直近 [kCrowdWindowSeconds] 秒に HELLO を交わした相手の台数（見直しのたびに数え直す）。
+  int _crowdPeers = 0;
+  bool _foreground = false;
   final Set<SyncSession> _abortedByNode = <SyncSession>{};
   final Queue<String> _log = Queue<String>();
   final Queue<SessionStat> _sessionStats = Queue<SessionStat>();
@@ -377,6 +405,13 @@ class MeshNode extends ChangeNotifier {
     }
     _running = true;
     _startedAt = _now();
+    if (_foreground) {
+      try {
+        await _transport.setForeground(true);
+      } on Object catch (e) {
+        _logLine('前面の切り替えに失敗: $e');
+      }
+    }
     _armTick();
     _logLine(
       '開始 node=$_nodeIdHex${lowPower ? ' (省電力)' : ''}'
@@ -397,6 +432,7 @@ class MeshNode extends ChangeNotifier {
       s.abort('停止');
     }
     _pendingConnects.clear();
+    _connectWatches.clear();
     try {
       await _transport.stop();
     } on Object catch (e) {
@@ -419,6 +455,17 @@ class MeshNode extends ChangeNotifier {
   void nudge() {
     _reconnectRecentPeers();
     notifyListeners();
+  }
+
+  /// アプリが前面か。前面では相手を探す頻度を上げる（Android のスキャン）。
+  Future<void> setForeground(bool v) async {
+    if (_foreground == v) {
+      return;
+    }
+    _foreground = v;
+    if (_running) {
+      await _transport.setForeground(v);
+    }
   }
 
   void setRelayMode(bool v) {
@@ -484,7 +531,31 @@ class MeshNode extends ChangeNotifier {
   /// 一度同期できた相手に、発見の通知が来なくても同期し直しを試みる秒数。
   /// iOS の背面では同じ相手の発見が繰り返し通知されないため、近くに居続ける
   /// 相手とも定期的に同期し直せるようにする（離れた相手には 1〜2 回失敗するだけ）。
-  int get _lingerWindowSeconds => resyncIntervalSeconds * 2 + kMeshTickSeconds;
+  int get _lingerWindowSeconds => idleResyncSeconds * 2 + kMeshTickSeconds;
+
+  /// 何も新しくない相手と同期し直す間隔。近くに大勢いるほど延ばす（大人数対策）。
+  int get idleResyncSeconds {
+    final base = resyncIntervalSeconds;
+    final crowd = _crowdPeers * kIdleResyncSecondsPerPeer;
+    if (crowd <= base) {
+      return base;
+    }
+    return crowd < kMaxIdleResyncSeconds
+        ? crowd
+        : (base > kMaxIdleResyncSeconds ? base : kMaxIdleResyncSeconds);
+  }
+
+  /// 直近 [kCrowdWindowSeconds] 秒に見えた、HELLO を交わしたことのある端末の台数。
+  int _countCrowd(int t) {
+    final seen = <String>{};
+    for (final p in _peers.values) {
+      final hex = p.nodeIdHex;
+      if (hex != null && t - p.lastSeen <= kCrowdWindowSeconds) {
+        seen.add(hex);
+      }
+    }
+    return seen.length;
+  }
 
   /// 近くの端末へ、まだ渡していない（または相手から受け取れる）ものがあれば接続する。
   /// まだ同期していない相手 → 最後の同期が古い相手 → 電波の強い相手の順。
@@ -493,6 +564,7 @@ class MeshNode extends ChangeNotifier {
       return;
     }
     final t = _now();
+    _crowdPeers = _countCrowd(t);
     final candidates =
         _peers.values.where((p) {
           // 受信リンクでしか見ていない相手（central 側のランダムアドレス）には
@@ -505,18 +577,29 @@ class MeshNode extends ChangeNotifier {
             return true;
           }
           return p.lastSyncAt != null && age <= _lingerWindowSeconds;
-        }).toList()..sort((a, b) {
-          final sa = a.lastSyncAt;
-          final sb = b.lastSyncAt;
-          if (sa == null || sb == null) {
-            if (sa != sb) {
-              return sa == null ? -1 : 1;
-            }
-          } else if (sa != sb) {
-            return sa.compareTo(sb);
-          }
-          return b.rssi.compareTo(a.rssi);
-        });
+        }).toList();
+    // まだ同期していない相手 → 渡すものがある相手 → 最後の同期が古い相手 → 電波の強い相手。
+    // 大勢いると接続の枠が足りなくなるので、新しいものを待っている相手を先にする。
+    final news = <PeerRecord, bool>{
+      for (final p in candidates) p: _peerHasNews(p, t),
+    };
+    candidates.sort((a, b) {
+      final sa = a.lastSyncAt;
+      final sb = b.lastSyncAt;
+      if (sa == null || sb == null) {
+        if (sa != sb) {
+          return sa == null ? -1 : 1;
+        }
+      }
+      final na = news[a]!;
+      if (na != news[b]!) {
+        return na ? -1 : 1;
+      }
+      if (sa != null && sb != null && sa != sb) {
+        return sa.compareTo(sb);
+      }
+      return b.rssi.compareTo(a.rssi);
+    });
     for (final p in candidates) {
       if (_initiatorCount >= maxInitiatorLinks) {
         break;
@@ -611,15 +694,23 @@ class MeshNode extends ChangeNotifier {
           if (t - sync.lastSyncAt < kContinueDelaySeconds) {
             return;
           }
-        } else {
+        } else if (!_hasNewFor(sync, t)) {
+          // 相手がまだ持っていないものが入っていれば、間隔に関係なくすぐ渡す。
+          // 何も新しくなければ、間隔が過ぎてから確かめに行く（相手が新しいものを
+          // 得たら、ふつうは相手のほうから渡しに来る）。
           var interval = (sync.relay && _relayMode)
               ? kRelayResyncIntervalSeconds
-              : resyncIntervalSeconds;
+              : idleResyncSeconds;
           if (sync.poll && interval > kPollIntervalSeconds) {
             interval = kPollIntervalSeconds;
           }
-          // 間隔内でも、相手がまだ持っていないものが入っていればすぐ渡す。
-          if (t - sync.lastSyncAt < interval && !_hasNewFor(sync, t)) {
+          if (t - sync.lastSyncAt < interval) {
+            return;
+          }
+          // 確かめに行くだけの接続は 1 本までにして、もう 1 本は新しいものを
+          // 渡す接続・初めての相手のために空けておく（大人数で枠が埋まらないように）。
+          final limit = maxInitiatorLinks;
+          if (limit >= 2 && _initiatorCount >= limit - 1) {
             return;
           }
         }
@@ -629,12 +720,23 @@ class MeshNode extends ChangeNotifier {
       return;
     }
     _pendingConnects[p.peerId] = t;
+    _connectWatches[p.peerId] = Stopwatch()..start();
     _logLine('接続 ${p.peerId}');
     _transport.connect(p.peerId).then((_) {}, onError: (Object e) {
       if (_pendingConnects.containsKey(p.peerId)) {
         _onConnectFailed(p, 'connect error: $e');
       }
     });
+  }
+
+  /// この相手に、続きか、まだ渡していないものがあるか（並べ替え用）。
+  bool _peerHasNews(PeerRecord p, int t) {
+    final hex = p.nodeIdHex;
+    final sync = hex == null ? null : _nodeSync[hex];
+    if (sync == null) {
+      return false;
+    }
+    return sync.more || _hasNewFor(sync, t);
   }
 
   /// 前回の同期の後に、相手がまだ持っていない中継できるものが入ったか。
@@ -663,11 +765,16 @@ class MeshNode extends ChangeNotifier {
     'serviceNotFound',
   };
 
+  /// 相手の受け入れ枠が一杯で購読を断られた理由（Android の peripheral は 4 本まで）。
+  static bool _isPeerBusy(String reason) =>
+      reason.startsWith('cccd_failed') || reason.startsWith('notifyFailed');
+
   /// Apple の背面広告から見つけた候補が、サービス未確認のまま続けて失敗したら無視する回数。
   static const int _appleFailuresBeforeIgnore = 3;
 
   void _onConnectFailed(PeerRecord p, String reason) {
     _pendingConnects.remove(p.peerId);
+    _connectWatches.remove(p.peerId);
     final t = _now();
     if (_notAttemptedReasons.contains(reason)) {
       // 接続の枠や状態の都合で断っただけ。次の見直しでまた試す。
@@ -685,14 +792,23 @@ class MeshNode extends ChangeNotifier {
       p.ignoreUntil = t + appleIgnoreSeconds;
       _logLine('接続失敗 ${p.peerId}（サービスなし、$appleIgnoreSeconds 秒無視）: $reason');
     } else {
-      p.backoffUntil = t + failureBackoffSeconds;
-      _logLine('接続失敗 ${p.peerId}（$failureBackoffSeconds 秒待つ）: $reason');
+      var wait = failureBackoffSeconds;
+      if (_isPeerBusy(reason)) {
+        final busy = kBusyBackoffSeconds * p.failures;
+        if (busy < wait) {
+          wait = busy;
+        }
+      }
+      p.backoffUntil = t + wait;
+      _logLine('接続失敗 ${p.peerId}（$wait 秒待つ）: $reason');
     }
     notifyListeners();
   }
 
   void _onLinkOpened(LinkOpened e) {
     _pendingConnects.remove(e.peerId);
+    final watch = _connectWatches.remove(e.peerId);
+    final setup = e.initiator ? watch?.elapsed : null;
     final t = _now();
     final p = _peers.putIfAbsent(
         e.peerId, () => PeerRecord(e.peerId, lastSeen: t));
@@ -730,15 +846,17 @@ class MeshNode extends ChangeNotifier {
       onPeerTime: _onPeerTime,
       cannotReachPeer: _cannotReach,
       knownPeerIds: (node) => _peerKnown[hexOf(node)]?.ids,
+      lastSyncWith: (node) => _nodeSync[hexOf(node)]?.lastSyncAt,
       receiveBudget: _receiveBudget,
     );
     _sessions[e.linkId] = session;
     _totalSessions++;
     _logLine('リンク確立 ${e.peerId} link=${e.linkId} '
-        '${e.initiator ? 'central' : 'peripheral'} chunk=${e.maxChunk}');
+        '${e.initiator ? 'central' : 'peripheral'} chunk=${e.maxChunk}'
+        '${setup != null ? ' ${setup.inMilliseconds} ms' : ''}');
     final completedSyncsAtStart = p._completedSyncs;
     unawaited(session.done.then((_) =>
-        _onSessionDone(session, p, completedSyncsAtStart)));
+        _onSessionDone(session, p, completedSyncsAtStart, setup)));
     unawaited(session.start());
     notifyListeners();
   }
@@ -808,8 +926,8 @@ class MeshNode extends ChangeNotifier {
     }
   }
 
-  void _onSessionDone(
-      SyncSession session, PeerRecord p, int completedSyncsAtStart) {
+  void _onSessionDone(SyncSession session, PeerRecord p,
+      int completedSyncsAtStart, Duration? connectSetup) {
     _sessions.remove(session.linkId);
     final t = _now();
     final peerNode = session.peerNodeId;
@@ -830,6 +948,7 @@ class MeshNode extends ChangeNotifier {
       bytesReceived: session.bytesReceived,
       elapsed: session.elapsed,
       firstMessageAfter: session.firstMessageAfter,
+      connectSetup: connectSetup,
       hasMore: session.hasMore,
       failureReason: session.failureReason,
     ));

@@ -246,6 +246,30 @@ class BleEngine(context: Context, private val listener: Listener) {
         }
     }
 
+    /**
+     * アプリが前面か。前面（画面を見ている・中継役で開いたまま）では近くの端末を
+     * 素早く見つけるため、スキャンを LOW_LATENCY にする。背面では電池のため BALANCED のまま。
+     */
+    private var foreground = false
+
+    fun setForeground(value: Boolean) {
+        handler.post {
+            if (foreground == value) return@post
+            foreground = value
+            val cfg = config ?: return@post
+            if (cfg.lowPower || !running || !poweredOn) return@post
+            log(if (value) "前面: 相手を素早く探します" else "背面: 相手を探す頻度を下げます")
+            stopScanning()
+            startScanning()
+        }
+    }
+
+    private fun scanModeOf(cfg: Config): Int = when {
+        cfg.lowPower -> ScanSettings.SCAN_MODE_LOW_POWER
+        foreground -> ScanSettings.SCAN_MODE_LOW_LATENCY
+        else -> ScanSettings.SCAN_MODE_BALANCED
+    }
+
     fun connect(peerId: String) {
         handler.post { connectInternal(peerId) }
     }
@@ -355,9 +379,7 @@ class BleEngine(context: Context, private val listener: Listener) {
                 .build(),
         )
         val settings = ScanSettings.Builder()
-            .setScanMode(
-                if (cfg.lowPower) ScanSettings.SCAN_MODE_LOW_POWER else ScanSettings.SCAN_MODE_BALANCED,
-            )
+            .setScanMode(scanModeOf(cfg))
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
@@ -1119,6 +1141,14 @@ class BleEngine(context: Context, private val listener: Listener) {
                 return
             }
             link.connected = true
+            // 接続間隔を短く（既定の 30〜50 ms → 7.5〜15 ms）。MTU・サービスの発見・購読・
+            // HELLO から保存確認までの往復がそれぞれ速くなる。リンクは交換ごとに閉じるので、
+            // 電池への影響は交換している数秒だけ。
+            try {
+                gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "requestConnectionPriority に失敗", e)
+            }
             Log.d(TAG, "接続 #${link.id} → MTU 要求")
             val requested = try {
                 gatt.requestMtu(REQUEST_MTU)

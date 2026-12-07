@@ -1175,12 +1175,19 @@ class MessageStore extends ChangeNotifier {
   /// 5. 自分が出した知らせ（24 時間以内、返事がないもの）
   /// 6. 参加グループの ack（24 時間以内）
   /// 7. 参加グループの公式 notice（24 時間以内）
+  /// 8. [freshSince] 以降に入ったもの（この相手との前回の同期の後に、書いたもの・
+  ///    ほかの端末から受け取ったもの）。種類を問わない。[freshFilter] で絞る
   ///
   /// [skip] は相手がもう持っていると分かっているもの（前回の同期の記録）。
+  ///
+  /// 8 は短い知らせを速く・確実に渡すため。目録の交換を待たずに済み、目録の要約
+  /// （Bloom）の偽陽性で「相手は持っている」と誤って見送られることもない。
   List<StoredMessage> pushCandidates({
     required int now,
     int maxCount = kPushMaxCount,
     Set<int> skip = const <int>{},
+    int? freshSince,
+    bool Function(StoredMessage m)? freshFilter,
   }) {
     final outgoing = _outgoingSnapshot(now);
     final since = now - kPushWindowSeconds;
@@ -1238,6 +1245,14 @@ class MessageStore extends ChangeNotifier {
           m.envelope.role == SenderRole.official &&
           joinedGroupIds.contains(m.groupId),
     );
+    final fresh = freshSince == null
+        ? const <StoredMessage>[]
+        : pick(
+            (m) =>
+                (m.isLocal ? m.envelope.createdAt : m.receivedAt) >=
+                    freshSince &&
+                (freshFilter == null || freshFilter(m)),
+          );
     final out = <StoredMessage>[];
     final seen = <int>{};
     for (final list in [
@@ -1248,6 +1263,7 @@ class MessageStore extends ChangeNotifier {
       reports,
       acks,
       officials,
+      fresh,
     ]) {
       for (final m in list) {
         if (seen.add(m.msgId)) {

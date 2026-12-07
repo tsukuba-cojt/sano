@@ -22,6 +22,9 @@ abstract class Transport {
   /// 省電力モードを切り替える。
   Future<void> setLowPower(bool lowPower);
 
+  /// アプリが前面か。前面では相手を探す頻度を上げてよい（Android のスキャン）。
+  Future<void> setForeground(bool inForeground);
+
   /// [peerId] へ接続を試みる。結果は [LinkOpened] / [LinkClosed] で通知される。
   Future<void> connect(String peerId);
 

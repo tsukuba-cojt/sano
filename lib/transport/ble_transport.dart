@@ -120,6 +120,16 @@ class BleTransport implements Transport {
   }
 
   @override
+  Future<void> setForeground(bool inForeground) async {
+    await _guard<Object?>(
+      'setForeground',
+      () => _methods.invokeMethod<Object?>('setForeground', <String, Object?>{
+        'foreground': inForeground,
+      }),
+    );
+  }
+
+  @override
   Future<void> connect(String peerId) async {
     await _guard<Object?>(
       'connect',

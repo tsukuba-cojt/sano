@@ -103,6 +103,7 @@ class SyncSession {
     this.onPeerTime,
     this.cannotReachPeer,
     this.knownPeerIds,
+    this.lastSyncWith,
     ReceiveBudget? receiveBudget,
   }) : maxChunk = maxChunk < 1 ? 1 : maxChunk,
        _receiveBudget = receiveBudget ?? ReceiveBudget(),
@@ -147,6 +148,10 @@ class SyncSession {
 
   /// 相手（ノード ID）が前回の同期の後に持っているはずの msg_id（先出しを省く、v2.3）。
   final Set<int>? Function(Uint8List nodeId)? knownPeerIds;
+
+  /// 相手（ノード ID）と最後に同期し終えた時刻（エポック秒）。それ以降に入ったものを
+  /// 先出しに加える（短い知らせを目録の交換なしで渡す）。初めての相手なら null。
+  final int? Function(Uint8List nodeId)? lastSyncWith;
 
   /// 相手の TIME を受け取ったときに呼ばれる（相手の時計 − 自分の時計、秒）。
   final void Function(int offsetSeconds)? onPeerTime;
@@ -525,9 +530,15 @@ class SyncSession {
   Future<void> _sendPush() async {
     final peerNode = peerNodeId;
     final known = peerNode == null ? null : knownPeerIds?.call(peerNode);
+    final freshSince = peerNode == null ? null : lastSyncWith?.call(peerNode);
+    final relaysUnknown = _peerHello?.relaysUnknown ?? false;
     final candidates = _store.pushCandidates(
       now: _now(),
       skip: known ?? const <int>{},
+      freshSince: freshSince,
+      // 目録のあとの送信と同じく、ほかのグループの中身の見えないものは
+      // 運んでくれる相手にだけ渡す。
+      freshFilter: (m) => !m.isOpaque || relaysUnknown,
     );
     var bytes = 0;
     for (final m in candidates) {
