@@ -14,6 +14,7 @@ import 'package:crypto/crypto.dart' show sha256;
 
 import 'categories.dart';
 import 'compression.dart';
+import 'license.dart' show kMaxLicenseCertBytes;
 
 /// 封筒の先頭バイト（'K'）。
 const int kEnvelopeMagic = 0x4B;
@@ -307,7 +308,8 @@ class NoticeBody {
 ///
 /// 4 フィールド（name / host_name / policy / description）に加え、v2 では
 /// 5 番目の ext（code_digest 8 B ‖ generation u16 ‖ successor uint24）を
-/// 省略可能なフィールドとして持つ（C24）。
+/// 省略可能なフィールドとして持つ（C24）。6 番目は署名付きのライセンス証明
+/// （docs/15_license.md、省略可）。旧版は 6 番目以降を読み飛ばす。
 class GroupInfoBody {
   const GroupInfoBody({
     required this.name,
@@ -319,6 +321,7 @@ class GroupInfoBody {
     this.codeDigest,
     this.generation = 0,
     this.successor = 0,
+    this.license,
   });
 
   /// グループ名（≤ 60 バイト）。
@@ -348,8 +351,12 @@ class GroupInfoBody {
   /// 後継の参加コード（0 = なし）。
   final int successor;
 
-  /// ext フィールドを載せるか。
-  bool get hasExt => codeDigest != null || generation != 0 || successor != 0;
+  /// ライセンスの証明（6 番目、[kMaxLicenseCertBytes] まで）。署名は読む側が確かめる。
+  final Uint8List? license;
+
+  /// ext フィールドを載せるか（6 番目の証明を載せるときは ext も必ず載せる）。
+  bool get hasExt =>
+      codeDigest != null || generation != 0 || successor != 0 || license != null;
 
   /// `u16 len + bytes` × 4（+ ext）。
   Uint8List encode() {
@@ -385,12 +392,16 @@ class GroupInfoBody {
       ext[kCodeDigestLength + 3] = (successor >> 8) & 0xFF;
       ext[kCodeDigestLength + 4] = (successor >> 16) & 0xFF;
       w.addBytes(ext, maxBytes: kGroupInfoExtLength, name: 'ext');
+      final cert = license;
+      if (cert != null) {
+        w.addBytes(cert, maxBytes: kMaxLicenseCertBytes, name: 'license');
+      }
     }
     return w.takeBytes();
   }
 
   /// 直列化された body を復元する。不正は [EnvelopeFormatException]。
-  /// ext（5 番目）は省略可。6 番目以降は無視する。
+  /// ext（5 番目）とライセンス証明（6 番目）は省略可。7 番目以降は無視する。
   static GroupInfoBody decode(Uint8List bytes) {
     final r = _FieldReader(bytes);
     final name = r.readString(maxBytes: kMaxGroupNameBytes, name: 'name');
@@ -404,6 +415,7 @@ class GroupInfoBody {
     Uint8List? digest;
     var generation = 0;
     var successor = 0;
+    Uint8List? license;
     if (r.hasMore) {
       // 将来 ext が伸びても先頭の 13 バイトだけ読む。壊れていれば ext なしとして扱う。
       Uint8List ext;
@@ -426,6 +438,17 @@ class GroupInfoBody {
           successor = 0;
         }
       }
+      if (r.hasMore) {
+        // 証明が壊れていても group_info 自体は使う（証明なしとして扱う）。
+        try {
+          final cert = r.readBytes(maxBytes: kMaxLicenseCertBytes, name: 'license');
+          if (cert.isNotEmpty) {
+            license = Uint8List.fromList(cert);
+          }
+        } on EnvelopeFormatException {
+          license = null;
+        }
+      }
     }
     return GroupInfoBody(
       name: name,
@@ -437,6 +460,7 @@ class GroupInfoBody {
       codeDigest: digest,
       generation: generation,
       successor: successor,
+      license: license,
     );
   }
 

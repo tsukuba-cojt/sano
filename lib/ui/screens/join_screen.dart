@@ -13,6 +13,7 @@ import '../widgets/dialogs.dart';
 import '../widgets/kairan_app_bar.dart';
 import '../widgets/section.dart';
 import '../widgets/six_digit_input.dart';
+import '../widgets/tags.dart';
 
 /// 近くで流れている（未参加の）グループ 1 件。
 class NearbyGroup {
@@ -22,6 +23,7 @@ class NearbyGroup {
     required this.hostName,
     this.description = '',
     required this.receivedAt,
+    this.verifiedHolder,
   });
 
   final int code;
@@ -29,6 +31,9 @@ class NearbyGroup {
   final String hostName;
   final String description;
   final DateTime receivedAt;
+
+  /// ライセンスで確かめた契約者名（確認済みのときだけ、docs/15）。
+  final String? verifiedHolder;
 }
 
 class JoinScreen extends StatefulWidget {
@@ -39,10 +44,14 @@ class JoinScreen extends StatefulWidget {
     required this.onJoin,
     this.nearbyGroups,
     this.listenable,
+    this.lookupVerifiedHolder,
   });
 
   /// 近隣から受け取ったグループ名（未受信なら null）。
   final String? Function(int code) lookupName;
+
+  /// ライセンスで確かめた契約者名（確認済みでなければ null、docs/15）。
+  final String? Function(int code)? lookupVerifiedHolder;
 
   /// すでに参加しているか。
   final bool Function(int code) isJoined;
@@ -136,7 +145,12 @@ class _JoinScreenState extends State<JoinScreen> {
         '近くの スマホから 名前が まだ 届いていません。そのまま 参加できます。名前は あとで 届きます。',
       );
     }
-    return InfoBox(name, title: 'グループ名', kind: InfoKind.success);
+    final holder = widget.lookupVerifiedHolder?.call(code);
+    return InfoBox(
+      holder == null ? name : '$name\n✓ 確認済み: $holder の グループです',
+      title: 'グループ名',
+      kind: InfoKind.success,
+    );
   }
 
   Widget _buildNearby() {
@@ -157,7 +171,8 @@ class _JoinScreenState extends State<JoinScreen> {
               padding: const EdgeInsets.only(bottom: KairanSizes.gap),
               child: Semantics(
                 button: true,
-                label: '${g.name}、作った人 ${g.hostName}、参加コード ${formatGroupCode(g.code)}',
+                label: '${g.name}、作った人 ${g.hostName}、参加コード ${formatGroupCode(g.code)}'
+                    '${g.verifiedHolder != null ? '、確認済み ${g.verifiedHolder}' : ''}',
                 onTap: _busy ? null : () => _joinNearby(g),
                 child: ExcludeSemantics(
                   child: Material(
@@ -175,6 +190,18 @@ class _JoinScreenState extends State<JoinScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(g.name, style: KairanTextStyles.noticeTitle),
+                            if (g.verifiedHolder != null)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                child: Wrap(
+                                  spacing: 8,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    const VerifiedTag(),
+                                    Text(g.verifiedHolder!, style: KairanTextStyles.meta),
+                                  ],
+                                ),
+                              ),
                             Text('作った人: ${g.hostName} ・ 参加コード ${formatGroupCode(g.code)}',
                                 style: KairanTextStyles.meta),
                             if (g.description.trim().isNotEmpty)

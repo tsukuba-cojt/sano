@@ -283,9 +283,24 @@ class _ComposeScreenState extends State<ComposeScreen> {
     return _ttl;
   }
 
+  /// 選んだグループのうち、ライセンスの期限で本部・スタッフとして出せないもの（docs/15）。
+  List<JoinedGroup> get _licenseBlocked => _isRewrite
+      ? const []
+      : [
+          for (final g in _postable)
+            if (_selectedGroups.contains(g.code) &&
+                g.postRole != SenderRole.resident &&
+                !_c.hqFeaturesAllowed(g.code))
+              g,
+        ];
+
   String? _validate() {
     if (_selectedGroups.isEmpty) {
       return 'お知らせを 出せる グループが ありません。';
+    }
+    final blocked = _licenseBlocked;
+    if (blocked.isNotEmpty) {
+      return _c.licenseBlockedMessage(blocked.first.code);
     }
     final title = _titleCtl.text.trim();
     if (title.isEmpty) {
@@ -432,6 +447,14 @@ class _ComposeScreenState extends State<ComposeScreen> {
             ),
             const SizedBox(height: 8),
             SecondaryButton(label: 'スマホの 設定を 開く', onPressed: _c.openAppSettings),
+            const SizedBox(height: 8),
+          ],
+          for (final g in _licenseBlocked) ...[
+            InfoBox(
+              _c.licenseBlockedMessage(g.code),
+              title: '${displayGroupName(g.name)}: ライセンス',
+              kind: InfoKind.danger,
+            ),
             const SizedBox(height: 8),
           ],
           if (_postable.isEmpty)
