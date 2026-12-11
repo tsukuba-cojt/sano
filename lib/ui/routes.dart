@@ -12,6 +12,7 @@ import 'screens/developer_screen.dart';
 import 'screens/diagnostics_screen.dart';
 import 'screens/group_detail_screen.dart';
 import 'screens/join_screen.dart';
+import 'screens/license_screen.dart';
 import 'screens/notice_detail_screen.dart';
 import 'screens/report_detail_screen.dart';
 import 'screens/report_screen.dart';
@@ -32,6 +33,10 @@ Future<bool?> openJoinScreen(BuildContext context, AppController controller) {
       lookupName: (code) =>
           controller.store.latestGroupInfo(code)?.envelope.groupInfo?.name,
       isJoined: (code) => controller.groups.byCode(code) != null,
+      lookupVerifiedHolder: (code) {
+        final license = controller.licenseOf(code);
+        return license != null && license.verified ? license.holder : null;
+      },
       onJoin: (code) async {
         await controller.joinGroup(code);
       },
@@ -44,6 +49,10 @@ Future<bool?> openJoinScreen(BuildContext context, AppController controller) {
               hostName: m.envelope.groupInfo!.hostName,
               description: m.envelope.groupInfo!.description,
               receivedAt: dateTimeFromEpoch(m.receivedAt),
+              verifiedHolder: switch (controller.licenseOf(m.groupId)) {
+                final l? when l.verified => l.holder,
+                _ => null,
+              },
             ),
       ],
       listenable: controller.store,
@@ -105,6 +114,11 @@ Future<void> openGroupDetail(
 /// 通信の状態（診断）。
 Future<void> openDiagnostics(BuildContext context, AppController controller) {
   return _push<void>(context, DiagnosticsScreen(controller: controller));
+}
+
+/// ライセンス（本部用、docs/15）。
+Future<void> openLicenseScreen(BuildContext context, AppController controller) {
+  return _push<void>(context, LicenseScreen(controller: controller));
 }
 
 /// 開発者メニュー（実機テスト用のデータ、#152）。

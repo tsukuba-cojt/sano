@@ -13,8 +13,11 @@ import '../core/categories.dart';
 import '../core/envelope.dart';
 import '../core/epoch.dart';
 import '../core/ids.dart';
+import '../core/license.dart';
+import '../core/license_keys.dart';
 import '../core/report.dart';
 import '../mesh/groups.dart';
+import '../mesh/licenses.dart';
 import '../mesh/mesh_node.dart';
 import '../mesh/message_store.dart';
 import '../mesh/report_inbox.dart';
@@ -565,12 +568,19 @@ class AppController extends ChangeNotifier {
     Uint8List? nodeId,
     this._onMeshEnabledChanged,
     this._onReceived,
+    LicenseVerifier? licenseVerifier,
+    this._requireLicense = false,
   }) : _kv = kv,
        _now = now ?? nowEpochSeconds,
        _presetNodeId = nodeId,
        _store = MessageStore(storeBackend),
        _inbox = ReportInbox(reportBackend ?? MemoryStoreBackend()),
-       _groups = GroupManager(kv);
+       _groups = GroupManager(kv),
+       _licenses = LicenseBook(
+         kv,
+         licenseVerifier ??
+             LicenseVerifier(trustedLicenseKeys(includeDevelopment: true)),
+       );
 
   /// 永続化キー。
   static const String settingsKey = 'settings.v1';
@@ -593,6 +603,13 @@ class AppController extends ChangeNotifier {
   final MessageStore _store;
   final ReportInbox _inbox;
   final GroupManager _groups;
+
+  /// ライセンス（docs/15_license.md）。
+  final LicenseBook _licenses;
+
+  /// グループを作る・本部やスタッフとして発信するのにライセンスを求めるか。
+  /// 実機（[createDefault]）は true。単体テストの既定は false（従来どおり）。
+  final bool _requireLicense;
   Set<int> _reportGroupIds = {};
 
   // 封筒は本文消去時に置き換わる。古い封筒を保持しない弱参照で解析を再利用する。
@@ -670,6 +687,8 @@ class AppController extends ChangeNotifier {
         kv: SharedPrefsKeyValueStore(),
         platform: const NoopPlatformActions(),
         onMeshEnabledChanged: _mirrorMeshEnabledForNative,
+        licenseVerifier: _defaultLicenseVerifier(),
+        requireLicense: true,
       );
     }
     final ble = BleTransport();
@@ -681,8 +700,15 @@ class AppController extends ChangeNotifier {
       platform: BleTransportActions(ble),
       onMeshEnabledChanged: _mirrorMeshEnabledForNative,
       onReceived: ble.noteReceived,
+      licenseVerifier: _defaultLicenseVerifier(),
+      requireLicense: true,
     );
   }
+
+  /// リリース版は本番の鍵だけ、デバッグ版・プロファイル版は開発用の鍵も信頼する。
+  static LicenseVerifier _defaultLicenseVerifier() => LicenseVerifier(
+        trustedLicenseKeys(includeDevelopment: !kReleaseMode),
+      );
 
   /// Android の BootReceiver が読む旧形式 SharedPreferences
   /// （"FlutterSharedPreferences" の "flutter.mesh.enabled"）にも保存する。
@@ -760,6 +786,7 @@ class AppController extends ChangeNotifier {
     await _loadSettings();
     await _loadNodeId();
     await _groups.load();
+    await _licenses.load();
     await _store.load();
     await _inbox.load(now: _now());
     await _loadHanded();
@@ -799,6 +826,7 @@ class AppController extends ChangeNotifier {
     _store.addListener(_onStoreChanged);
     _inbox.addListener(_onInboxChanged);
     _groups.addListener(_onGroupsChanged);
+    _licenses.addListener(notifyListeners);
     node.addListener(_onNodeChanged);
 
     _purgeTimer?.cancel();
@@ -864,6 +892,7 @@ class AppController extends ChangeNotifier {
     _store.removeListener(_onStoreChanged);
     _inbox.removeListener(_onInboxChanged);
     _groups.removeListener(_onGroupsChanged);
+    _licenses.removeListener(notifyListeners);
     _node?.removeListener(_onNodeChanged);
     _node?.dispose();
     super.dispose();
@@ -1576,6 +1605,13 @@ class AppController extends ChangeNotifier {
   /// 参加グループの名前・ポリシー・拡張情報を、受け取った group_info から補完する。
   void _syncGroupInfoFromStore() {
     for (final g in _groups.groups) {
+      // 届いた証明を覚える（更新された証明もすれ違いで届く、docs/15 §3）。
+      final cert = _store.latestGroupInfo(g.code)?.envelope.groupInfo?.license;
+      if (cert != null) {
+        _licenses.noteSeen(cert);
+      }
+    }
+    for (final g in _groups.groups) {
       if (g.isHost) {
         continue;
       }
@@ -1963,6 +1999,11 @@ class AppController extends ChangeNotifier {
     }
     if (!group.canPost) {
       throw StateError('このグループには投稿できません');
+    }
+    if (supersedes == null &&
+        group.postRole != SenderRole.resident &&
+        !hqFeaturesAllowed(groupCode)) {
+      throw LicenseException(licenseBlockedMessage(groupCode));
     }
     var cleanTitle = title.trim();
     if (cleanTitle.isEmpty) {
@@ -2678,15 +2719,37 @@ class AppController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   /// グループを作り、group_info を発信する。
+  ///
+  /// ライセンスを求める版（[requiresLicense]）では、持っているライセンスの
+  /// まだ使っていない番号で作る（[code] で選べる）。番号がなければ [LicenseException]。
   Future<JoinedGroup> createGroup({
     required String name,
     required bool membersCanPost,
     String description = '',
     bool acceptsHelp = false,
+    int? code,
   }) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
       throw ArgumentError.value(name, 'name', 'グループ名を入れてください');
+    }
+    var chosen = code;
+    if (_requireLicense) {
+      chosen ??= availableLicensedCodes().firstOrNull?.code;
+      if (chosen == null) {
+        throw LicenseException(
+          _licenses.owned.isEmpty
+              ? 'グループを 作るには ライセンスが 要ります。設定の「ライセンス」から ライセンスコードを 入れてください。'
+              : 'ライセンスの 番号を すべて 使っているか、期限が 切れています。契約の 担当に 問い合わせてください。',
+        );
+      }
+      final owned = _licenses.ownedFor(chosen);
+      if (owned == null) {
+        throw LicenseException('番号 $chosen は 入れた ライセンスに ありません。');
+      }
+      if (owned.cert.stateAt(_now()) == LicenseState.expired) {
+        throw const LicenseException('ライセンスの 期限が 切れています。更新の ライセンスコードを 入れてください。');
+      }
     }
     final group = await _groups.create(
       name: _truncateUtf8(trimmed, kMaxGroupNameBytes),
@@ -2694,6 +2757,7 @@ class AppController extends ChangeNotifier {
       membersCanPost: membersCanPost,
       acceptsHelp: acceptsHelp,
       description: _truncateUtf8(description.trim(), kMaxDescriptionBytes),
+      code: chosen,
     );
     _store.joinedGroupIds = _groups.codes;
     _store.officialGroupIds = _groups.officialCodes;
@@ -2812,6 +2876,7 @@ class AppController extends ChangeNotifier {
       codeDigest: digest,
       generation: group.generation,
       successor: group.successor,
+      license: licenseOf(code)?.cert.bytes,
     );
     final createdAt = _now();
     final envelope = Envelope.create(
@@ -2826,6 +2891,137 @@ class AppController extends ChangeNotifier {
     );
     await node.publish(envelope);
   }
+
+  // ---------------------------------------------------------------------------
+  // ライセンス（docs/15_license.md）
+  // ---------------------------------------------------------------------------
+
+  /// グループを作る・本部やスタッフとして発信するのにライセンスを求めるか。
+  bool get requiresLicense => _requireLicense;
+
+  /// この端末に入れたライセンス。
+  List<OwnedLicense> get ownedLicenses => _licenses.owned;
+
+  /// [code] のグループのライセンス（署名を確かめた、いちばん新しい証明）。
+  /// 参加していない近くのグループでも、届いた group_info に証明があれば返す。
+  GroupLicense? licenseOf(int code) {
+    final info = _store.latestGroupInfo(code)?.envelope.groupInfo;
+    var fromInfo = _licenses.verifier.decodeAndVerify(info?.license);
+    if (fromInfo != null && !fromInfo.covers(code)) {
+      fromInfo = null;
+    }
+    final cert = _licenses.bestFor(code, extra: fromInfo);
+    if (cert == null) {
+      return null;
+    }
+    return GroupLicense(
+      cert: cert,
+      state: cert.stateAt(_now()),
+      owned: _licenses.ownedFor(code) != null,
+    );
+  }
+
+  /// 本部・スタッフとして新しく発信できるか（猶予が終わると止める、docs/15 §3）。
+  /// 書きなおし・終わりました・取り消し・受け取りましたは止めない。
+  bool hqFeaturesAllowed(int code) {
+    if (!_requireLicense) {
+      return true;
+    }
+    final license = licenseOf(code);
+    return license != null && license.state != LicenseState.expired;
+  }
+
+  /// [hqFeaturesAllowed] が false のときに画面へ出す文。
+  String licenseBlockedMessage(int code) {
+    final license = licenseOf(code);
+    if (license == null) {
+      return 'この グループには ライセンスが ありません。本部・スタッフとしての 新しい お知らせは 出せません'
+          '（住民としての 投稿・受信・SOS・中継は 使えます）。';
+    }
+    return 'ライセンスの 期限が 切れています。本部・スタッフとしての 新しい お知らせは 出せません'
+        '（出した お知らせの 書きなおし・取り消しと、受信・SOS・中継は 使えます）。'
+        '本部で 更新の ライセンスコードを 入れてください。';
+  }
+
+  /// 入れたライセンスの番号のうち、まだグループのないもの（期限切れのライセンスは除く）。
+  /// ほかの本部端末がもう作った番号（group_info が届いている）も除く。
+  List<LicensedCode> availableLicensedCodes() {
+    final now = _now();
+    final out = <LicensedCode>[];
+    for (final owned in _licenses.owned) {
+      if (owned.cert.stateAt(now) == LicenseState.expired) {
+        continue;
+      }
+      for (final code in owned.cert.groupCodes) {
+        if (_groups.byCode(code) != null ||
+            _store.latestGroupInfo(code) != null ||
+            out.any((c) => c.code == code)) {
+          continue;
+        }
+        out.add(LicensedCode(code, owned.cert));
+      }
+    }
+    return out;
+  }
+
+  /// ライセンスコードを入れる（初めて・更新とも）。読めなければ [FormatException]。
+  /// 更新した証明は、このライセンスのグループの group_info に載せて広げる。
+  Future<LicenseInstallResult> installLicense(String text) async {
+    final result = await _licenses.install(text);
+    if (result.outcome == LicenseInstallOutcome.installed ||
+        result.outcome == LicenseInstallOutcome.renewed) {
+      for (final g in _groups.groups) {
+        if (g.canManage && result.cert.covers(g.code)) {
+          await republishGroupInfo(g.code);
+        }
+      }
+    }
+    notifyListeners();
+    return result;
+  }
+
+  /// 開発用のライセンスを作れるか（開発用の鍵を信頼する版だけ）。
+  bool get canIssueDevelopmentLicense =>
+      _licenses.verifier.trusts(kDevelopmentLicenseKeyId);
+
+  /// 開発用（試験用）のライセンスを作って入れる。デバッグ版の開発者メニュー用。
+  Future<LicenseInstallResult> installDevelopmentLicense({
+    String holder = '開発用',
+    int groupCount = 3,
+    Duration validFor = const Duration(days: 365),
+    Duration grace = const Duration(days: 61),
+    Random? random,
+  }) async {
+    if (!canIssueDevelopmentLicense) {
+      throw const LicenseException('この 版では 開発用の ライセンスは 使えません。');
+    }
+    final rng = random ?? Random.secure();
+    final codes = <int>[];
+    while (codes.length < groupCount) {
+      final c = generateGroupCode(rng);
+      if (!codes.contains(c) && _groups.byCode(c) == null) {
+        codes.add(c);
+      }
+    }
+    final now = _now();
+    final key = generateLicenseKey(rng);
+    final cert = LicenseCert.issue(
+      privateKey: developmentLicensePrivateKey(),
+      keyId: kDevelopmentLicenseKeyId,
+      licenseId: 0x7F000000 + rng.nextInt(0xFFFFFF),
+      holder: holder,
+      groupCodes: codes,
+      issuedAt: now,
+      validUntil: now + validFor.inSeconds,
+      graceUntil: now + validFor.inSeconds + grace.inSeconds,
+      key: key,
+      trial: true,
+    );
+    return installLicense(LicenseCode(key, cert).compact);
+  }
+
+  /// 入れたライセンスを外す（開発者メニュー用）。
+  Future<void> removeLicense(int licenseId) => _licenses.remove(licenseId);
 
   /// 近くで流れている（未参加の）グループ（C22）。
   List<StoredMessage> nearbyGroupInfos({int limit = 3}) =>

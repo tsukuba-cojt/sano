@@ -634,6 +634,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onPressed: () => openDiagnostics(context, _c),
               ),
 
+              // ---- ライセンス（本部用） ----
+              if (_c.requiresLicense) ...[
+                const SectionTitle('ライセンス（自治体・本部用）'),
+                Text(
+                  _c.ownedLicenses.isEmpty
+                      ? 'グループを 作る ときに 使います。住民の 方は 何も しなくて よいです。'
+                      : '${_c.ownedLicenses.map((l) => l.cert.holder).join('、')} の ライセンスが 入っています。',
+                  style: KairanTextStyles.meta,
+                ),
+                const SizedBox(height: 8),
+                SecondaryButton(
+                  label: 'ライセンスを 見る・入れる',
+                  onPressed: () => openLicenseScreen(context, _c),
+                ),
+              ],
+
               if (settings.developerMode) ...[
                 const SizedBox(height: 8),
                 SecondaryButton(

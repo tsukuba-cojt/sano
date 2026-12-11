@@ -297,19 +297,31 @@ class GroupManager extends ChangeNotifier {
   }
 
   /// グループを作る。6 桁の参加コードと、本部コード・スタッフコード（8 桁）を発行する。
+  ///
+  /// [code] を渡すとその番号で作る（ライセンスで割り当てられた番号、docs/15）。
+  /// 渡さなければでたらめに選ぶ。
   Future<JoinedGroup> create({
     required String name,
     required String hostName,
     required bool membersCanPost,
     bool acceptsHelp = false,
     String description = '',
+    int? code,
   }) async {
-    var code = generateGroupCode(_random);
-    while (byCode(code) != null) {
-      code = generateGroupCode(_random);
+    if (code != null) {
+      if (code < 100000 || code > 999999) {
+        throw ArgumentError.value(code, 'code', '参加コードは 6 桁の数字です');
+      }
+      if (byCode(code) != null) {
+        throw StateError('この 番号の グループには もう 参加しています（$code）');
+      }
+    }
+    var chosen = code ?? generateGroupCode(_random);
+    while (byCode(chosen) != null) {
+      chosen = generateGroupCode(_random);
     }
     final group = JoinedGroup(
-      code: code,
+      code: chosen,
       name: name,
       isHost: true,
       isOfficial: true,

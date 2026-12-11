@@ -1,10 +1,12 @@
-/// グループを作る画面。
+/// グループを作る画面。ライセンスを求める版では、入れたライセンスの番号で作る（docs/15）。
 library;
 
 import 'package:flutter/material.dart';
 import 'package:kairanban/app/app_controller.dart';
 
 import '../../app/theme.dart';
+import '../format.dart';
+import '../routes.dart';
 import '../widgets/big_button.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/kairan_app_bar.dart';
@@ -34,7 +36,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
     super.dispose();
   }
 
-  Future<void> _create() async {
+  Future<void> _create(int? code) async {
     final name = _nameCtl.text.trim();
     if (name.isEmpty || _creating) {
       return;
@@ -46,6 +48,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
         membersCanPost: _membersCanPost,
         description: _descriptionCtl.text.trim(),
         acceptsHelp: _acceptsHelp,
+        code: code,
       );
       if (!mounted) {
         return;
@@ -76,19 +79,66 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
+    final c = widget.controller;
+    final available = c.requiresLicense ? c.availableLicensedCodes() : null;
+    if (available != null && available.isEmpty) {
+      return Scaffold(
+        appBar: const KairanAppBar(title: 'グループを 作る', showBack: true),
+        body: PageBody(
+          children: [
+            InfoBox(
+              c.ownedLicenses.isEmpty
+                  ? 'グループを 作るには、自治体などが 契約した ライセンスが 要ります。'
+                      '契約の 担当から 届いた ライセンスコードを 入れてください。'
+                  : 'ライセンスの 番号を すべて 使っているか、期限が 切れています。'
+                      '契約の 担当に 問い合わせてください。',
+              title: 'ライセンスが 要ります',
+              kind: InfoKind.caution,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              '住民の 方は グループを 作らなくて よいです。'
+              '広報紙などの 6桁の 参加コードで「グループに 参加する」と、お知らせが 届きます。',
+              style: KairanTextStyles.body,
+            ),
+            const SizedBox(height: 16),
+            SecondaryButton(
+              label: 'ライセンスを 見る・入れる',
+              onPressed: () => openLicenseScreen(context, c),
+            ),
+          ],
+        ),
+      );
+    }
+    final licensed = available?.first;
     final canCreate = !_creating && _nameCtl.text.trim().isNotEmpty;
     return Scaffold(
       appBar: const KairanAppBar(title: 'グループを 作る', showBack: true),
       body: PageBody(
         bottom: PrimaryButton(
           label: _creating ? '作っています…' : '作る',
-          onPressed: canCreate ? _create : null,
+          onPressed: canCreate ? () => _create(licensed?.code) : null,
         ),
         children: [
           const Text(
             'グループを 作ると、6桁の 参加コードが できます。参加コードを 伝えた人に お知らせが 届きます。',
             style: KairanTextStyles.body,
           ),
+          if (licensed != null) ...[
+            const SizedBox(height: 12),
+            InfoBox(
+              '「${licensed.cert.holder}」の ライセンスの 番号 ${formatGroupCode(licensed.code)} で 作ります'
+              '（残りの 番号: ${available!.length - 1}）。',
+              title: '参加コード',
+            ),
+          ],
           const SectionTitle('グループの 名前'),
           TextField(
             controller: _nameCtl,
