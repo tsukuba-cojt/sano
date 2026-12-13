@@ -137,6 +137,25 @@ void main() {
     return c;
   }
 
+  test('訓練のお知らせを終えても訓練の見出しが残る', () async {
+    final c = make('A');
+    await c.init();
+    final group = await c.createGroup(name: '給水所', membersCanPost: false);
+    final original = await c.postNotice(
+      groupCode: group.code,
+      category: NoticeCategory.water,
+      title: '給水を 始めました',
+      place: '公園',
+      training: true,
+    );
+
+    final ended = await c.endNotice(original.msgId);
+
+    expect(ended.supersedes, original.msgId);
+    expect(ended.notice!.title, '【訓練】公園の 給水は 終わりました');
+    expect(c.store.get(original.msgId)!.supersededBy, ended.msgId);
+  });
+
   test('init: ノード ID を生成して永続化し、2 回目は同じ ID を使う', () async {
     final kv = MemoryKeyValueStore();
     final a = make('A', kv: kv);

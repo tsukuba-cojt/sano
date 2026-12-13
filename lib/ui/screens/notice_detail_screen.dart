@@ -99,6 +99,7 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
     final endTitle = m.envelope.category.endTitle(
       place: notice.place,
       official: m.envelope.role == SenderRole.official,
+      training: isTrainingTitle(notice.title),
     );
     final ok = await showConfirmDialog(
       context,
