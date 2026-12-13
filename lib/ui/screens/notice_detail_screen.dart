@@ -48,28 +48,30 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
     super.dispose();
   }
 
-  Future<void> _run(Future<void> Function() action, {String? done}) async {
+  Future<bool> _run(Future<void> Function() action, {String? done}) async {
     if (_busy) {
-      return;
+      return false;
     }
     setState(() => _busy = true);
     try {
       await action();
       if (!mounted) {
-        return;
+        return false;
       }
       if (done != null) {
         showSnack(context, done);
       }
+      return true;
     } catch (e) {
       if (!mounted) {
-        return;
+        return false;
       }
       await showMessageDialog(
         context,
         title: 'できませんでした',
         message: describeError(e),
       );
+      return false;
     } finally {
       if (mounted) {
         setState(() => _busy = false);
@@ -129,8 +131,8 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
     if (!ok || !mounted) {
       return;
     }
-    await _run(() => _c.retract(_msgId));
-    if (!mounted) {
+    final retracted = await _run(() => _c.retract(_msgId));
+    if (!retracted || !mounted) {
       return;
     }
     await openComposeScreen(
