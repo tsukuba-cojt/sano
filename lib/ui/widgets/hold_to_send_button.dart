@@ -5,6 +5,7 @@
 /// 読み上げ（TalkBack・VoiceOver）では、ダブルタップして長押しする操作で送れる。
 library;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -41,7 +42,7 @@ class _HoldToSendButtonState extends State<HoldToSendButton>
   late final AnimationController _progress = AnimationController(
     vsync: this,
     duration: widget.holdDuration,
-  )..addStatusListener(_onStatus);
+  );
 
   bool get _enabled => widget.onConfirmed != null;
 
@@ -49,6 +50,9 @@ class _HoldToSendButtonState extends State<HoldToSendButton>
   void didUpdateWidget(covariant HoldToSendButton oldWidget) {
     super.didUpdateWidget(oldWidget);
     _progress.duration = widget.holdDuration;
+    if (!_enabled || oldWidget.holdDuration != widget.holdDuration) {
+      _progress.reset();
+    }
   }
 
   @override
@@ -57,32 +61,40 @@ class _HoldToSendButtonState extends State<HoldToSendButton>
     super.dispose();
   }
 
-  void _onStatus(AnimationStatus status) {
-    if (status != AnimationStatus.completed) {
-      return;
-    }
-    HapticFeedback.heavyImpact();
-    _progress.value = 0;
-    widget.onConfirmed?.call();
-  }
-
-  void _start() {
+  void _confirm() {
+    _progress.reset();
     if (!_enabled) {
       return;
     }
+    HapticFeedback.heavyImpact();
+    widget.onConfirmed?.call();
+  }
+
+  void _start(LongPressDownDetails details) {
     HapticFeedback.mediumImpact();
     _progress.forward(from: 0);
   }
 
   void _cancel() {
-    if (_progress.isAnimating) {
-      _progress.reverse();
-    }
+    _progress.reverse();
   }
 
   @override
   Widget build(BuildContext context) {
     final hint = widget.hint;
+    final gestures = <Type, GestureRecognizerFactory>{
+      if (_enabled)
+        LongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+              () => LongPressGestureRecognizer(duration: widget.holdDuration),
+              (recognizer) {
+                recognizer
+                  ..onLongPressDown = _start
+                  ..onLongPressCancel = _cancel
+                  ..onLongPress = _confirm;
+              },
+            ),
+    };
     return Semantics(
       button: true,
       enabled: _enabled,
@@ -93,10 +105,10 @@ class _HoldToSendButtonState extends State<HoldToSendButton>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Listener(
-              onPointerDown: (_) => _start(),
-              onPointerUp: (_) => _cancel(),
-              onPointerCancel: (_) => _cancel(),
+            RawGestureDetector(
+              key: ValueKey(widget.holdDuration),
+              excludeFromSemantics: true,
+              gestures: gestures,
               child: AnimatedBuilder(
                 animation: _progress,
                 builder: (context, _) {

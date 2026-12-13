@@ -1,6 +1,8 @@
 /// 「本部に 知らせる」（住民）と「住民からの 知らせ」（本部）の画面テスト。
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kairanban/app/app_controller.dart';
@@ -40,15 +42,27 @@ Widget _host(void Function(BuildContext) open) => MaterialApp(
   ),
 );
 
+class _FailingStoreBackend extends MemoryStoreBackend {
+  bool failAppend = false;
+
+  @override
+  Future<void> appendAll(List<Uint8List> records) {
+    if (failAppend) {
+      throw StateError('保存に失敗しました');
+    }
+    return super.appendAll(records);
+  }
+}
+
 void main() {
   late FakeRadio radio;
   late AppController hq;
   late AppController resident;
 
-  Future<AppController> make(String id) async {
+  Future<AppController> make(String id, {MemoryStoreBackend? backend}) async {
     final c = AppController(
       transport: radio.createTransport(id),
-      storeBackend: MemoryStoreBackend(),
+      storeBackend: backend ?? MemoryStoreBackend(),
       kv: MemoryKeyValueStore(),
       now: radio.clock.now,
       createTimer: radio.clock.createTimer,
@@ -245,6 +259,46 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('公式の取り消しに失敗したら、取り消したという新規投稿を開かない', (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final backend = _FailingStoreBackend();
+    hq = await make('HQ', backend: backend);
+    resident = await make('B');
+    addTearDown(hq.dispose);
+    addTearDown(resident.dispose);
+    final group = await hq.createGroup(name: '給水所', membersCanPost: true);
+    await resident.joinGroup(group.code);
+    final original = await resident.postNotice(
+      groupCode: group.code,
+      category: NoticeCategory.water,
+      title: '給水を 始めました',
+    );
+    await transfer(resident, hq);
+    await tester.pumpWidget(_host((context) {
+      openNoticeDetail(context, hq, original.msgId);
+    }));
+    await _tap(tester, find.text('開く'));
+
+    backend.failAppend = true;
+    await _tap(tester, find.text('取り消して 新しく 書く'));
+    await _tap(tester, find.text('取り消して 書く'));
+    expect(find.text('できませんでした'), findsOneWidget);
+    await _tap(tester, find.widgetWithText(TextButton, 'とじる'));
+
+    expect(hq.store.get(original.msgId)!.retracted, isFalse);
+    expect(find.byType(NoticeDetailScreen).hitTestable(), findsOneWidget);
+    expect(find.textContaining('元の 投稿:'), findsNothing);
+
+    backend.failAppend = false;
+    await _tap(tester, find.text('取り消して 新しく 書く'));
+    await _tap(tester, find.text('取り消して 書く'));
+    expect(hq.store.get(original.msgId)!.retracted, isTrue);
+    expect(find.textContaining('元の 投稿:'), findsOneWidget);
+  });
+
   testWidgets('ホームの「助けて（SOS）」は 3秒 押し続けたときだけ 送り、送った あとの 画面が 開く', (tester) async {
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1.0;
@@ -288,6 +342,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(resident.myReports(), isEmpty);
     expect(find.text('助けて（SOS）'), findsOneWidget);
+
+    // 押し始めたあとで指をスクロール方向へ動かすと送らない。
+    gesture = await tester.startGesture(tester.getCenter(button));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('そのまま 押し続けて ください'), findsOneWidget);
+    await gesture.moveBy(const Offset(0, -100));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(resident.myReports(), isEmpty);
+    expect(button, findsOneWidget);
 
     // 3 秒 押し続けると、確認なしに 送る。
     gesture = await tester.startGesture(tester.getCenter(button));
