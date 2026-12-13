@@ -289,6 +289,19 @@ void main() {
     expect(resident.myReports(), isEmpty);
     expect(find.text('助けて（SOS）'), findsOneWidget);
 
+    // 押し始めたあとで指をスクロール方向へ動かすと送らない。
+    gesture = await tester.startGesture(tester.getCenter(button));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('そのまま 押し続けて ください'), findsOneWidget);
+    await gesture.moveBy(const Offset(0, -100));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(resident.myReports(), isEmpty);
+    expect(button, findsOneWidget);
+
     // 3 秒 押し続けると、確認なしに 送る。
     gesture = await tester.startGesture(tester.getCenter(button));
     await tester.pump();
