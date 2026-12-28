@@ -1,4 +1,4 @@
-/// 種別タグ・役割バッジ・新着タグ・訓練タグ・赤帯。
+/// 種別タグ・役割バッジ・新着タグ・訓練タグ・確認済みの印・赤帯。
 library;
 
 import 'package:flutter/material.dart';
@@ -163,6 +163,24 @@ class AlertBand extends StatelessWidget {
         label,
         style: KairanTextStyles.tag.copyWith(color: KairanColors.card),
       ),
+    );
+  }
+}
+
+/// 「確認済み」の印（ライセンスの署名を確かめたグループ、docs/15）。白地に緑枠。
+class VerifiedTag extends StatelessWidget {
+  const VerifiedTag({super.key, this.trial = false});
+
+  /// 試用ライセンスなら「確認済み（試用）」。
+  final bool trial;
+
+  @override
+  Widget build(BuildContext context) {
+    return _TagBox(
+      label: trial ? '✓ 確認済み（試用）' : '✓ 確認済み',
+      background: KairanColors.card,
+      border: KairanColors.success,
+      foreground: KairanColors.success,
     );
   }
 }

@@ -35,6 +35,7 @@
 | [docs/12_capacity_measurements.md](docs/12_capacity_measurements.md) | 本部記録 1 万件の実ファイル計測、保存・集計の改善、通信の再試行、残る制約と再実行方法 |
 | [docs/13_ble_encounter_estimates.md](docs/13_ble_encounter_estimates.md) | BLE の過去実測、片方が歩く場合の転送件数の試算、Bluetooth ON・画面オフで動く条件、未実施の実機確認 |
 | [docs/14_reply_outbox.md](docs/14_reply_outbox.md) | 1 万件の返信を自動で送り出す仕組み、近くの端末での保存確認、再起動・途中切断・保存失敗への対応 |
+| [docs/15_license.md](docs/15_license.md) | 自治体・本部向けライセンス: 番号の割り当て、署名付きの証明、確認済みの表示、期限と猶予、発行ツールと鍵の扱い |
 
 ## ビルド
 

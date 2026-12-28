@@ -64,7 +64,7 @@ offset size  field
   - 表示するのはそのグループの公式・スタッフ端末だけで、住民端末は保存・中継のみ（表示上の分離であり秘匿ではない）。送った本人は「送った 知らせ」で状態を見て、取り消せる（tombstone。中継端末では本文を消して空殻にする）。
 - `kind=ack` の body は空。supersedes 必須（対象の help の msg_id）。公式・スタッフ端末が「受け取りました と 返す」で出す（role はその端末の役割）。有効期間は min(対象の期限 + 24 時間, 発信から 72 時間)。「置き換え」扱いにはしない（対象は表示されたままで、詳細に「〇〇市 防災課が 受け取りました（午後3時10分）」を示す）。対応の約束ではない。（v2: C21）
 - 返信の検索（`ackFor`）は role がスタッフ・公式のものだけを採用し、対象が保存済みなら group_id も一致させる。住民の ack や別グループの ack で未確認 SOS の保護を解除しない。role の検査は電子署名による発信者認証ではない。（v2.4）
-- `kind=group_info` の body（平文）: 同形式で 1. name（グループ名 ≤ 60 B）2. host_name（≤ 48 B）3. policy（1 バイト: bit0 = 参加者も投稿可、bit1 = 閉鎖（引っ越し済み）、bit2 = 困りごとを受け付ける）4. description（問い合わせ先・ひとこと ≤ 300 B）5. ext（省略可）: `u16 len ‖ code_digest 8 B ‖ generation u16 ‖ successor uint24`。code_digest = SHA-256(本部コード 8 桁 ASCII) 先頭 4 B ‖ SHA-256(スタッフコード 8 桁 ASCII) 先頭 4 B（全 0 は「なし」）。generation はコードの作り直し・引っ越しごとに +1。successor は後継の参加コード（0 = なし。999999 超は 0 扱い）。ext が 13 バイト未満なら ext なしとして読み、6 番目以降のフィールドは無視する。group_info は role=2 で発信され、expires_at は作成から 365 日。（v2: C24, C21）
+- `kind=group_info` の body（平文）: 同形式で 1. name（グループ名 ≤ 60 B）2. host_name（≤ 48 B）3. policy（1 バイト: bit0 = 参加者も投稿可、bit1 = 閉鎖（引っ越し済み）、bit2 = 困りごとを受け付ける）4. description（問い合わせ先・ひとこと ≤ 300 B）5. ext（省略可）: `u16 len ‖ code_digest 8 B ‖ generation u16 ‖ successor uint24`。code_digest = SHA-256(本部コード 8 桁 ASCII) 先頭 4 B ‖ SHA-256(スタッフコード 8 桁 ASCII) 先頭 4 B（全 0 は「なし」）。generation はコードの作り直し・引っ越しごとに +1。successor は後継の参加コード（0 = なし。999999 超は 0 扱い）。ext が 13 バイト未満なら ext なしとして読む。6. license（省略可、≤ 512 B）: 署名付きのライセンス証明（[15_license.md](15_license.md) §2.1）。載せるときは 5 番目の ext も必ず載せる（なければ全 0）。壊れていれば証明なしとして読み、7 番目以降のフィールドは無視する（旧版は 6 番目以降を無視するので互換）。group_info は role=2 で発信され、expires_at は作成から 365 日。（v2: C24, C21、v2.6: ライセンス）
 - `kind=tombstone` の body は空。supersedes 必須。受信側は対象 msg_id を「取り消し済み」として表示から外し、他人の notice は本文を消して空殻にする（§5）。（v2: C20）
 - 圧縮: `flags bit0` が立つ場合、body は **raw deflate（zlib ヘッダなし、windowBits=-15）+ 事前共有辞書**（`lib/core/dictionary.dart` の `kDictionaryV1`、UTF-8 バイト列）。伸長後サイズは **4,096 バイト上限**（超過は破棄）。圧縮しても縮まない場合は圧縮しない。
 
@@ -233,6 +233,7 @@ frame = u16 length (type + payload の長さ) ‖ u8 type ‖ payload
 | 封筒 kind | 3 / 4 | help（困りごと）/ ack（受け取りました） | C21 |
 | group_info policy bit1 / bit2 | 1 | 閉鎖（closed）/ 困りごとを受け付ける | C24 C21 |
 | group_info body 5 番目 | ext | u16 len ‖ code_digest 8 B ‖ generation u16 ‖ successor uint24 | C24 |
+| group_info body 6 番目 | license | 署名付きのライセンス証明（≤ 512 B、[15_license.md](15_license.md)） | v2.6 |
 | notice body 5 番目 | 定型 | template_id u8 ‖ 穴埋め値（u16 len + UTF-8 の列）。省略可 | C25 |
 | フレーム 0x04 | TIME | u32 現在エポック秒。HELLO 直後に送る | C12 |
 | フレーム 0x05 | INVENTORY_CUTOFF | u32 目録最古の created_at。INVENTORY_END の直前 | C08 |
@@ -251,3 +252,4 @@ frame = u16 length (type + payload の長さ) ‖ u8 type ‖ payload
 | v2.4 | 2026-11-04 | 実機テスト用データ（#152）での実測による修正: 1 回の書き込みを 512 バイトまでにする、フレームを詰めて書く、購読完了前に届いた通知を捨てない、受け取ったものをまとめて保存する（ワイヤ形式の変更なし、旧版と通信できる） |
 | v2.4 | 2026-11-13 | 本部記録の分離、未確認 SOS 保護、保存の確定、受信待ちと受信量の上限、STORED による永続保存確認 |
 | v2.5 | 2026-12-07 | 大人数と速さの見直し: 先出し ⑧（前回の同期の後に入ったもの。短い知らせが目録の交換と Bloom の偽陽性を待たずに渡る）、何も新しくない相手との再接続間隔を近くの台数で延ばす（上限 300 秒）、確かめるだけの接続は 1 本まで、渡すものがある相手を先に、受け入れ枠が一杯の相手は 5 秒から。Android の central は接続直後に `CONNECTION_PRIORITY_HIGH`、前面ではスキャンを `LOW_LATENCY` |
+| v2.6 | 2026-12-11 | ライセンス: group_info の 6 番目に署名付きの証明（[15_license.md](15_license.md)）。旧版は読み飛ばすので互換 |

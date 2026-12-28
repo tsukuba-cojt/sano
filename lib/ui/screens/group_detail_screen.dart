@@ -14,7 +14,9 @@ import '../widgets/big_button.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/group_qr.dart';
 import '../widgets/kairan_app_bar.dart';
+import '../widgets/license_status.dart';
 import '../widgets/section.dart';
+import '../widgets/tags.dart';
 import 'groups_screen.dart';
 
 class GroupDetailScreen extends StatefulWidget {
@@ -246,9 +248,24 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
           final hq = g.hqCode;
           final staff = g.staffCode;
           final relay = _c.settings.relayMode;
+          final license = _c.licenseOf(g.code);
+          final now = _c.now;
+          final warning = license == null ? null : licenseWarningBox(license.cert, now);
           return PageBody(
             children: [
               Text(displayGroupName(g.name), style: KairanTextStyles.noticeTitle),
+              if (license != null && license.verified) ...[
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    VerifiedTag(trial: license.isTrial),
+                    Text('${license.holder} の グループです', style: KairanTextStyles.meta),
+                  ],
+                ),
+              ],
               const SizedBox(height: 4),
               Text('あなたの 役割: ${roleLabelOf(g)}', style: KairanTextStyles.meta),
               Text(
@@ -267,6 +284,22 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                       : 'この グループは 終了しました。',
                   kind: InfoKind.caution,
                 ),
+              ],
+              if (g.postRole.index > 0 && _c.requiresLicense) ...[
+                const SectionTitle('ライセンス'),
+                if (license == null)
+                  InfoBox(_c.licenseBlockedMessage(g.code), kind: InfoKind.danger)
+                else ...[
+                  Text(licenseStateLine(license.cert, now), style: KairanTextStyles.body),
+                  if (warning != null) ...[const SizedBox(height: 8), warning],
+                ],
+                if (g.canManage) ...[
+                  const SizedBox(height: 8),
+                  SecondaryButton(
+                    label: 'ライセンスを 見る・入れる',
+                    onPressed: () => openLicenseScreen(context, _c),
+                  ),
+                ],
               ],
               if (g.postRole.index > 0) ...[
                 const SizedBox(height: 8),

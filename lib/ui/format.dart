@@ -36,6 +36,10 @@ String formatShortDateTimeJa(DateTime time) {
   return '${time.month}月${time.day}日 ${formatEndTimeJa(time)}';
 }
 
+/// 「2028年3月31日」のように年月日を返す（ライセンスの期限など）。
+String formatFullDateJa(DateTime time) =>
+    '${time.year}年${time.month}月${time.day}日';
+
 /// 「10月9日（木）」のように日付と曜日を返す（年なし）。
 String formatDateJa(DateTime time) {
   return '${time.month}月${time.day}日（${_weekdayJa[time.weekday - 1]}）';

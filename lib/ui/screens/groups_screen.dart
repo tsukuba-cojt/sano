@@ -38,14 +38,20 @@ class GroupsScreen extends StatelessWidget {
                 for (final g in groups)
                   Padding(
                     padding: const EdgeInsets.only(bottom: KairanSizes.gap),
-                    child: GroupTile(
-                      name: displayGroupName(g.name),
-                      code: g.code,
-                      roleLabel: roleLabelOf(g),
-                      isSender: g.isHost || g.isOfficial,
-                      closed: g.closed,
-                      onTap: () => openGroupDetail(context, controller, g.code),
-                    ),
+                    child: Builder(builder: (context) {
+                      final license = controller.licenseOf(g.code);
+                      final verified = license != null && license.verified;
+                      return GroupTile(
+                        name: displayGroupName(g.name),
+                        code: g.code,
+                        roleLabel: roleLabelOf(g),
+                        isSender: g.isHost || g.isOfficial,
+                        closed: g.closed,
+                        verifiedHolder: verified ? license.holder : null,
+                        verifiedTrial: verified && license.isTrial,
+                        onTap: () => openGroupDetail(context, controller, g.code),
+                      );
+                    }),
                   ),
               ],
               const SizedBox(height: 16),
@@ -89,6 +95,8 @@ class GroupTile extends StatelessWidget {
     required this.roleLabel,
     required this.isSender,
     this.closed = false,
+    this.verifiedHolder,
+    this.verifiedTrial = false,
     required this.onTap,
   });
 
@@ -99,13 +107,20 @@ class GroupTile extends StatelessWidget {
 
   /// 引っ越し済み（終了）。
   final bool closed;
+
+  /// ライセンスで確かめた契約者名（確認済みのときだけ、docs/15）。
+  final String? verifiedHolder;
+
+  /// 確認済みのライセンスが試用か。
+  final bool verifiedTrial;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: '$name、参加コード ${formatGroupCode(code)}、$roleLabel${closed ? '、終了' : ''}',
+      label: '$name、参加コード ${formatGroupCode(code)}、$roleLabel${closed ? '、終了' : ''}'
+          '${verifiedHolder != null ? '、確認済み $verifiedHolder' : ''}',
       // 内側の InkWell の意味情報は除外するので、タップ操作をここに付ける。
       onTap: onTap,
       child: ExcludeSemantics(
@@ -144,6 +159,18 @@ class GroupTile extends StatelessWidget {
                       '参加コード: ${formatGroupCode(code)}${closed ? ' ・ 終了' : ''}',
                       style: KairanTextStyles.meta,
                     ),
+                    if (verifiedHolder != null) ...[
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          VerifiedTag(trial: verifiedTrial),
+                          Text(verifiedHolder!, style: KairanTextStyles.meta),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),

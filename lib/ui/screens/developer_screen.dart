@@ -90,6 +90,30 @@ class _DeveloperScreenState extends State<DeveloperScreen> {
     }
   }
 
+  /// 試験用（開発用の鍵で署名した）ライセンスを入れる。デバッグ版だけ（docs/15 §4）。
+  Future<void> _addDevLicense() async {
+    setState(() => _busy = true);
+    try {
+      final r = await _c.installDevelopmentLicense(holder: '試験用');
+      if (mounted) {
+        await showMessageDialog(
+          context,
+          title: '試験用の ライセンスを 入れました',
+          message: 'グループを 作れる 番号: ${r.cert.groupCodes.map(formatGroupCode).join('、')}。'
+              '配布している アプリ（リリース版）では 確認できません。',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        await showMessageDialog(context, title: '入れられませんでした', message: describeError(e));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
   Future<void> _hide() async {
     await _c.setDeveloperMode(false);
     if (mounted) {
@@ -220,6 +244,24 @@ class _DeveloperScreenState extends State<DeveloperScreen> {
                 '通知の 確かめには、各端末の「本部に 知らせる」から 本物の SOS を 送ってください。',
                 style: KairanTextStyles.metaSecondary,
               ),
+              if (_c.requiresLicense) ...[
+                const SectionTitle('ライセンス（試験用）'),
+                if (_c.canIssueDevelopmentLicense)
+                  SecondaryButton(
+                    label: '試験用の ライセンスを 入れる（番号 3つ）',
+                    onPressed: _busy ? null : _addDevLicense,
+                  )
+                else
+                  const Text(
+                    'リリース版では 試験用の ライセンスは 作れません。発行ツールで 試用ライセンスを 作ってください。',
+                    style: KairanTextStyles.metaSecondary,
+                  ),
+                const SizedBox(height: 8),
+                SecondaryButton(
+                  label: 'ライセンスを 見る・外す',
+                  onPressed: () => openLicenseScreen(context, _c),
+                ),
+              ],
               const SectionTitle('片付け'),
               SecondaryButton(
                 label: 'テストデータを この端末から 消す',
