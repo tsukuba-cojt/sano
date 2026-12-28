@@ -270,6 +270,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  Future<void> _setBackgroundSearch(bool v) {
+    return _run(() async {
+      final s = _c.settings;
+      s.backgroundSearch = v;
+      await _c.saveSettings(s);
+    });
+  }
+
   Future<void> _requestBatteryExemption() {
     return _run(() async {
       final ok = await _c.requestBatteryExemption();
@@ -557,6 +565,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   busy: _busy,
                   onEnable: _enableBackgroundWake,
                   onOpenSettings: _openAppSettings,
+                  searchPreferred: settings.backgroundSearch,
+                  searchActive: _c.backgroundSearchActive,
+                  lowPower: settings.lowPowerPreferred || _c.autoLowPower,
+                  onSetSearch: _setBackgroundSearch,
                 ),
               ],
               if (_isAndroid) ...[
@@ -696,19 +708,28 @@ class _Bullet extends StatelessWidget {
   }
 }
 
-/// iPhone の「アプリを 閉じても 受け取る」（iBeacon の領域監視）。
+/// iPhone の「アプリを 閉じても 受け取る」（iBeacon の領域監視）と、
+/// 「画面を 消していても 探す」（位置情報で背面に起きたまま、iBeacon の測距つき）。
 class _BackgroundWakeBox extends StatelessWidget {
   const _BackgroundWakeBox({
     required this.status,
     required this.busy,
     required this.onEnable,
     required this.onOpenSettings,
+    required this.searchPreferred,
+    required this.searchActive,
+    required this.lowPower,
+    required this.onSetSearch,
   });
 
   final BackgroundWake status;
   final bool busy;
   final VoidCallback onEnable;
   final VoidCallback onOpenSettings;
+  final bool searchPreferred;
+  final bool searchActive;
+  final bool lowPower;
+  final ValueChanged<bool> onSetSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -722,10 +743,45 @@ class _BackgroundWakeBox extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         const Text(
-          'アプリを 上に スワイプして 閉じても、近くに Android の まちづてが 来ると 起きて 受け取ります。'
+          'アプリを 上に スワイプして 閉じても、近くに Android の まちづてや、まちづてを 開いている iPhone が 来ると 起きて 受け取ります。'
           '位置情報を「常に」に する 必要が あります。場所は 記録も 送信も しません。',
           style: KairanTextStyles.meta,
         ),
+        if (on) ...[
+          const SizedBox(height: 12),
+          Text(
+            searchPreferred ? '画面を 消していても 探す: 探す' : '画面を 消していても 探す: 探さない',
+            style: KairanTextStyles.sectionTitle,
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'アプリを 開いていない iPhone どうしでも、どちらかの 画面が 点いた ときに 見つけて 交換します。'
+            '電池を 多めに 使います。「長持ち」の あいだは 止まります。',
+            style: KairanTextStyles.meta,
+          ),
+          const SizedBox(height: 8),
+          ChoiceGrid(
+            children: [
+              ChoiceButton(
+                label: '探す',
+                selected: searchPreferred,
+                onPressed: busy || searchPreferred ? null : () => onSetSearch(true),
+              ),
+              ChoiceButton(
+                label: '探さない',
+                selected: !searchPreferred,
+                onPressed: busy || !searchPreferred ? null : () => onSetSearch(false),
+              ),
+            ],
+          ),
+          if (searchPreferred && !searchActive) ...[
+            const SizedBox(height: 4),
+            Text(
+              lowPower ? '今は「長持ち」なので 止まっています。' : '通信を 始めると 探します。',
+              style: KairanTextStyles.metaSecondary,
+            ),
+          ],
+        ],
         if (!on) ...[
           const SizedBox(height: 8),
           if (status == BackgroundWake.notAsked)

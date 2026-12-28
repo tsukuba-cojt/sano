@@ -254,6 +254,19 @@ class BleTransport implements Transport {
       ) ??
       'unavailable';
 
+  /// iPhone の「画面を 消していても 探す」（位置情報で背面に起きたまま、iBeacon の測距つき）を
+  /// 利用者が選んでいるかを伝える。実際に動くのは「常に」・通信中・長持ちでないとき（ネイティブが決める）。
+  /// iPhone 以外は何もしない。
+  Future<void> setBackgroundSearch(bool enabled) async {
+    await _guard<Object?>(
+      'setBackgroundSearch',
+      () => _methods.invokeMethod<Object?>(
+        'setBackgroundSearch',
+        <String, Object?>{'enabled': enabled},
+      ),
+    );
+  }
+
   /// OS の通知が許可されているか（許可を聞く前・断られた・OS 設定でオフなら false）。
   /// 未対応環境は true。
   Future<bool> notificationsAllowed() async {
