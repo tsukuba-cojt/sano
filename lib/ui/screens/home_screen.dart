@@ -236,38 +236,38 @@ class _HomeScreenState extends State<HomeScreen> {
             onStopKeepScreenOn: _c.stopKeepScreenOn,
           );
           if (groups.isEmpty) {
-            return Column(
-              children: [
-                statusBar,
-                if (storageError != null) _StorageErrorBand(storageError),
-                Expanded(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(KairanSizes.pagePadding),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const Text(
-                            'グループに 参加すると お知らせが 届きます',
-                            style: KairanTextStyles.noticeTitle,
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            node.running
-                                ? '今は 近くの スマホの お知らせを 運ぶだけ しています（近くの端末 ${formatCountJa(node.nearbyCount, '台')}）'
-                                : '通信は 止まっています。',
-                            style: KairanTextStyles.meta,
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 24),
-                          PrimaryButton(
-                            label: 'グループに 参加する',
-                            onPressed: () => openJoinScreen(context, _c),
-                          ),
-                        ],
-                      ),
+            return CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(child: statusBar),
+                if (storageError != null)
+                  SliverToBoxAdapter(child: _StorageErrorBand(storageError)),
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(KairanSizes.pagePadding),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'グループに 参加すると お知らせが 届きます',
+                          style: KairanTextStyles.noticeTitle,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          node.running
+                              ? '今は 近くの スマホの お知らせを 運ぶだけ しています（近くの端末 ${formatCountJa(node.nearbyCount, '台')}）'
+                              : '通信は 止まっています。',
+                          style: KairanTextStyles.meta,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 24),
+                        PrimaryButton(
+                          label: 'グループに 参加する',
+                          onPressed: () => openJoinScreen(context, _c),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -293,7 +293,10 @@ class _HomeScreenState extends State<HomeScreen> {
           _triggerSosHaptics(reportSummary.unackedSos);
 
           final activeSos = _c.activeSos();
-          return Column(
+          // 上の帯は お知らせと 一緒に スクロールさせる。固定すると、文字が
+          // 大きいときに 帯だけで 画面が 埋まり、お知らせが 見えなくなる。
+          final header = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               statusBar,
               if (activeSos.isNotEmpty)
@@ -321,11 +324,6 @@ class _HomeScreenState extends State<HomeScreen> {
               if (storageError != null) _StorageErrorBand(storageError),
               if (_c.notificationsBlocked)
                 _NotificationBlockedBand(onTap: _c.allowNotifications),
-              if (urgentIds.isNotEmpty)
-                _UrgentBand(
-                  count: urgentIds.length,
-                  onTap: _openUrgent,
-                ),
               if (seesReports)
                 _ReportsBand(
                   summary: reportSummary,
@@ -407,51 +405,47 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
+            ],
+          );
+          return Column(
+            children: [
+              // 読んでいる途中で届いても気づけるように、これだけは固定する。
+              if (urgentIds.isNotEmpty)
+                _UrgentBand(
+                  count: urgentIds.length,
+                  onTap: _openUrgent,
+                ),
               Expanded(
-                child: notices.isEmpty && pinned.isEmpty
-                    ? const _EmptyNotices()
-                    : RefreshIndicator(
-                        onRefresh: _refresh,
-                        child: _NoticeList(
-                          controller: _c,
-                          notices: notices,
-                          pinned: pinned,
-                          now: _c.now,
-                          onTap: (msgId) => openNoticeDetail(context, _c, msgId),
-                        ),
-                      ),
+                child: RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: _NoticeList(
+                    controller: _c,
+                    header: header,
+                    notices: notices,
+                    pinned: pinned,
+                    now: _c.now,
+                    onTap: (msgId) => openNoticeDetail(context, _c, msgId),
+                  ),
+                ),
               ),
               if (canPost || canReport)
-                SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      KairanSizes.pagePadding,
-                      8,
-                      KairanSizes.pagePadding,
-                      12,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (canPost)
-                          PrimaryButton(
-                            label: 'お知らせを 書く',
-                            icon: Icons.edit_outlined,
-                            onPressed: () => openComposeScreen(context, _c),
-                          ),
-                        if (canPost && canReport)
-                          const SizedBox(height: KairanSizes.gap),
-                        if (canReport)
-                          SecondaryButton(
-                            label: '本部に 知らせる（SOS・安否）',
-                            icon: Icons.campaign_outlined,
-                            onPressed: () => openReportScreen(context, _c),
-                          ),
-                      ],
-                    ),
-                  ),
+                BottomActionBar(
+                  children: [
+                    if (canPost)
+                      PrimaryButton(
+                        label: 'お知らせを 書く',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => openComposeScreen(context, _c),
+                      ),
+                    if (canPost && canReport)
+                      const SizedBox(height: KairanSizes.gap),
+                    if (canReport)
+                      SecondaryButton(
+                        label: '本部に 知らせる（SOS・安否）',
+                        icon: Icons.campaign_outlined,
+                        onPressed: () => openReportScreen(context, _c),
+                      ),
+                  ],
                 ),
             ],
           );
@@ -461,7 +455,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// 前面で届いた緊急のお知らせの帯（赤地白文字、C05）。
 /// 自分が SOS を出している間の赤帯。タップで送ったあとの画面（§4.7a）。
 class _SosSentBand extends StatelessWidget {
   const _SosSentBand({
@@ -508,6 +501,8 @@ class _SosSentBand extends StatelessWidget {
   }
 }
 
+/// 前面で届いた緊急のお知らせの帯（赤地白文字、C05）。
+/// 固定表示なので、一覧を 押し出さないよう 文字の拡大に 上限を 付ける。
 class _UrgentBand extends StatelessWidget {
   const _UrgentBand({required this.count, required this.onTap});
 
@@ -532,9 +527,12 @@ class _UrgentBand extends StatelessWidget {
                 horizontal: KairanSizes.pagePadding,
                 vertical: 12,
               ),
-              child: Text(
-                label,
-                style: KairanTextStyles.sectionTitle.copyWith(color: KairanColors.card),
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: KairanTextScale.maxFixedFactor,
+                child: Text(
+                  label,
+                  style: KairanTextStyles.sectionTitle.copyWith(color: KairanColors.card),
+                ),
               ),
             ),
           ),
@@ -655,10 +653,11 @@ class _NotificationBlockedBand extends StatelessWidget {
   }
 }
 
-/// 固定枠・日付見出し付きのお知らせ一覧。
+/// 上の帯・固定枠・日付見出し付きのお知らせ一覧。
 class _NoticeList extends StatelessWidget {
   const _NoticeList({
     required this.controller,
+    required this.header,
     required this.notices,
     required this.pinned,
     required this.now,
@@ -666,6 +665,9 @@ class _NoticeList extends StatelessWidget {
   });
 
   final AppController controller;
+
+  /// 一覧の先頭に置く帯（幅いっぱい）。
+  final Widget header;
   final List<StoredMessage> notices;
   final List<StoredMessage> pinned;
 
@@ -689,45 +691,51 @@ class _NoticeList extends StatelessWidget {
       }
       rows.add((header: null, message: message));
     }
-    final pinnedRows = pinned.isEmpty ? 0 : 1;
+    // 先頭は帯。お知らせが 1 件もなければ、その下に案内文だけを置く。
+    final empty = notices.isEmpty && pinned.isEmpty;
+    final leading = [
+      header,
+      if (empty) const _EmptyNotices(),
+      if (pinned.isNotEmpty)
+        _padded(_PinnedBox(controller: controller, alerts: pinned, onTap: onTap)),
+    ];
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(
-        KairanSizes.pagePadding,
-        0,
-        KairanSizes.pagePadding,
-        16,
-      ),
-      itemCount: rows.length + pinnedRows,
+      padding: const EdgeInsets.only(bottom: 16),
+      itemCount: leading.length + rows.length,
       itemBuilder: (context, index) {
-        if (pinnedRows == 1 && index == 0) {
-          return _PinnedBox(
-            controller: controller,
-            alerts: pinned,
-            onTap: onTap,
-          );
+        if (index < leading.length) {
+          return leading[index];
         }
-        final row = rows[index - pinnedRows];
+        final row = rows[index - leading.length];
         final message = row.message;
         if (message == null) {
-          return _DateHeader(row.header!);
+          return _padded(_DateHeader(row.header!));
         }
-        return _NoticeRow(
+        return KeyedSubtree(
           key: ValueKey(message.msgId),
-          controller: controller,
-          message: message,
-          now: now,
-          onTap: onTap,
+          child: _padded(
+            _NoticeRow(
+              controller: controller,
+              message: message,
+              now: now,
+              onTap: onTap,
+            ),
+          ),
         );
       },
     );
   }
+
+  static Widget _padded(Widget child) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: KairanSizes.pagePadding),
+        child: child,
+      );
 }
 
 /// 表示・先読み範囲に入ったお知らせだけを画面用に読み取る。
 class _NoticeRow extends StatelessWidget {
   const _NoticeRow({
-    super.key,
     required this.controller,
     required this.message,
     required this.now,
@@ -878,7 +886,10 @@ class _EmptyNotices extends StatelessWidget {
   Widget build(BuildContext context) {
     return const Center(
       child: Padding(
-        padding: EdgeInsets.all(KairanSizes.pagePadding),
+        padding: EdgeInsets.symmetric(
+          horizontal: KairanSizes.pagePadding,
+          vertical: 48,
+        ),
         child: Text(
           'まだ お知らせは ありません。\n近くの人と すれ違うと 届きます。',
           style: KairanTextStyles.body,

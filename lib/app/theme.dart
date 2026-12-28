@@ -531,6 +531,10 @@ abstract final class KairanTextScale {
   static const double minFactor = 0.8;
   static const double maxFactor = 2.4;
 
+  /// 画面に固定する部品（下のボタン・緊急の帯）の倍率の上限。
+  /// ここを際限なく大きくすると、スクロールする本文の場所がなくなる。
+  static const double maxFixedFactor = 1.3;
+
   /// 近い既定値に丸める（保存値が壊れていても 3 段階のどれかにする）。
   static double normalize(double value) {
     if (value >= 1.4) {

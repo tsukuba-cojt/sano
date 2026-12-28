@@ -83,8 +83,10 @@ class MeshStatusBar extends StatelessWidget {
           const Text('交換が 止まっています', style: _danger),
           if (onResume != null) ...[
             const SizedBox(height: KairanSizes.gap),
-            SizedBox(
-              height: KairanSizes.minTapTarget,
+            ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: KairanSizes.minTapTarget,
+              ),
               child: OutlinedButton(
                 onPressed: onResume,
                 style: const ButtonStyle(
