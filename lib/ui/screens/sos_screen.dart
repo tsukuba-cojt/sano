@@ -140,8 +140,8 @@ class _SosScreenState extends State<SosScreen> {
         const SizedBox(height: 16),
 
         // ---- 音 ----
-        SizedBox(
-          height: 72,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 72),
           child: ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: alarm ? KairanColors.text : KairanColors.dangerText,

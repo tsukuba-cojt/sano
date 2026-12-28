@@ -300,44 +300,36 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
               ),
               if (all.isNotEmpty)
-                SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.all(KairanSizes.pagePadding),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_busy) ...[
-                          Text(
-                            '返信を 記録しています '
-                            '$_completedReplies / ${formatCountJa(_totalReplies, '件')}',
-                            style: KairanTextStyles.meta,
-                          ),
-                          const SizedBox(height: 8),
-                          LinearProgressIndicator(
-                            value: _totalReplies == 0
-                                ? 0
-                                : _completedReplies / _totalReplies,
-                          ),
-                          const SizedBox(height: KairanSizes.gap),
-                        ],
-                        if (unacked > 0) ...[
-                          PrimaryButton(
-                            label:
-                                '表示中の ${formatCountJa(unacked, '件')}に 受け取りましたと 返す',
-                            onPressed: _busy ? null : () => _ackAll(shown),
-                          ),
-                          const SizedBox(height: KairanSizes.gap),
-                        ],
-                        SecondaryButton(
-                          label: '表示中の 知らせを 文章で コピー',
-                          icon: Icons.copy,
-                          onPressed: shown.isEmpty ? null : () => _copy(shown),
-                        ),
-                      ],
+                BottomActionBar(
+                  children: [
+                    if (_busy) ...[
+                      Text(
+                        '返信を 記録しています '
+                        '$_completedReplies / ${formatCountJa(_totalReplies, '件')}',
+                        style: KairanTextStyles.meta,
+                      ),
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        value: _totalReplies == 0
+                            ? 0
+                            : _completedReplies / _totalReplies,
+                      ),
+                      const SizedBox(height: KairanSizes.gap),
+                    ],
+                    if (unacked > 0) ...[
+                      PrimaryButton(
+                        label:
+                            '表示中の ${formatCountJa(unacked, '件')}に 受け取りましたと 返す',
+                        onPressed: _busy ? null : () => _ackAll(shown),
+                      ),
+                      const SizedBox(height: KairanSizes.gap),
+                    ],
+                    SecondaryButton(
+                      label: '表示中の 知らせを 文章で コピー',
+                      icon: Icons.copy,
+                      onPressed: shown.isEmpty ? null : () => _copy(shown),
                     ),
-                  ),
+                  ],
                 ),
             ],
           );

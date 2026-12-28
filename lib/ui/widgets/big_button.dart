@@ -196,6 +196,38 @@ class ChoiceGrid extends StatelessWidget {
   }
 }
 
+/// 画面の下に固定するボタンの並び。
+///
+/// 文字を大きくしても上の一覧を押し出さないよう、文字の拡大に上限を付ける。
+class BottomActionBar extends StatelessWidget {
+  const BottomActionBar({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: KairanTextScale.maxFixedFactor,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            KairanSizes.pagePadding,
+            8,
+            KairanSizes.pagePadding,
+            12,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ButtonLabel extends StatelessWidget {
   const _ButtonLabel({required this.label, this.icon});
 

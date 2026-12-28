@@ -42,7 +42,11 @@ class _HoldToSendButtonState extends State<HoldToSendButton>
   late final AnimationController _progress = AnimationController(
     vsync: this,
     duration: widget.holdDuration,
-  );
+  )..addStatusListener(_onStatus);
+
+  /// 長押しと決まったあとに許す指のずれ。手が震えても送れるように、
+  /// スクロールとの判定（18）より広くとる。
+  static const double _driftLimit = 60;
 
   bool get _enabled => widget.onConfirmed != null;
 
@@ -61,7 +65,10 @@ class _HoldToSendButtonState extends State<HoldToSendButton>
     super.dispose();
   }
 
-  void _confirm() {
+  void _onStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed) {
+      return;
+    }
     _progress.reset();
     if (!_enabled) {
       return;
@@ -76,7 +83,9 @@ class _HoldToSendButtonState extends State<HoldToSendButton>
   }
 
   void _cancel() {
-    _progress.reverse();
+    if (_progress.isAnimating) {
+      _progress.reverse();
+    }
   }
 
   @override
@@ -86,12 +95,18 @@ class _HoldToSendButtonState extends State<HoldToSendButton>
       if (_enabled)
         LongPressGestureRecognizer:
             GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-              () => LongPressGestureRecognizer(duration: widget.holdDuration),
+              // なぞったときは一覧のスクロールに譲って長押しをやめる。
+              // 0.5 秒押し続けたら長押しと決め、以後は画面を動かさない。
+              LongPressGestureRecognizer.new,
               (recognizer) {
                 recognizer
                   ..onLongPressDown = _start
                   ..onLongPressCancel = _cancel
-                  ..onLongPress = _confirm;
+                  ..onLongPressMoveUpdate = (details) {
+                    if (details.localOffsetFromOrigin.distance > _driftLimit) {
+                      _cancel();
+                    }
+                  };
               },
             ),
     };
@@ -105,51 +120,57 @@ class _HoldToSendButtonState extends State<HoldToSendButton>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            RawGestureDetector(
-              key: ValueKey(widget.holdDuration),
-              excludeFromSemantics: true,
-              gestures: gestures,
-              child: AnimatedBuilder(
-                animation: _progress,
-                builder: (context, _) {
-                  final holding = _progress.value > 0;
-                  return ClipRRect(
-                    borderRadius: BorderRadius.circular(KairanSizes.radius),
-                    child: SizedBox(
-                      height: 72,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ColoredBox(
-                            color: _enabled
-                                ? KairanColors.dangerText
-                                : KairanColors.disabled,
-                          ),
-                          FractionallySizedBox(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: _progress.value,
-                            child: const ColoredBox(color: Color(0xFF7A0000)),
-                          ),
-                          Center(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
-                              child: Text(
-                                holding ? widget.holdingLabel : widget.label,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.bold,
-                                  height: 1.3,
-                                  color: KairanColors.card,
+            Listener(
+              onPointerUp: (_) => _cancel(),
+              onPointerCancel: (_) => _cancel(),
+              child: RawGestureDetector(
+                excludeFromSemantics: true,
+                gestures: gestures,
+                child: AnimatedBuilder(
+                  animation: _progress,
+                  builder: (context, _) {
+                    final holding = _progress.value > 0;
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(KairanSizes.radius),
+                      child: SizedBox(
+                        height: 72,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ColoredBox(
+                              color: _enabled
+                                  ? KairanColors.dangerText
+                                  : KairanColors.disabled,
+                            ),
+                            FractionallySizedBox(
+                              alignment: Alignment.centerLeft,
+                              widthFactor: _progress.value,
+                              child: const ColoredBox(color: Color(0xFF7A0000)),
+                            ),
+                            Center(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                // 文字を大きくしても、枠に入る大きさで全部見せる。
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    holding ? widget.holdingLabel : widget.label,
+                                    style: const TextStyle(
+                                      fontSize: 24,
+                                      fontWeight: FontWeight.bold,
+                                      height: 1.3,
+                                      color: KairanColors.card,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
             ),
             if (hint != null) ...[
