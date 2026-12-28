@@ -270,16 +270,20 @@ enum NoticeCategory {
   final NoticeImportance importance;
 
   /// 「終わりました」の見出しを作る。[place] が空なら「{場所}の 」を省く。
-  String endTitle({required String place, required bool official}) {
+  String endTitle({
+    required String place,
+    required bool official,
+    bool training = false,
+  }) {
     var template = endTemplate;
     if (template == null || (endOnlyOfficial && !official)) {
       template = '{場所}の お知らせは 終わりました';
     }
     final trimmed = place.trim();
-    if (trimmed.isEmpty) {
-      return template.replaceAll('{場所}の ', '').replaceAll('{場所}', '');
-    }
-    return template.replaceAll('{場所}', trimmed);
+    final title = trimmed.isEmpty
+        ? template.replaceAll('{場所}の ', '').replaceAll('{場所}', '')
+        : template.replaceAll('{場所}', trimmed);
+    return training ? '$kTrainingPrefix$title' : title;
   }
 
   /// ワイヤ上のコード（0..15、宣言順）。

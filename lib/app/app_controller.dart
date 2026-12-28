@@ -2049,6 +2049,7 @@ class AppController extends ChangeNotifier {
     final title = category.endTitle(
       place: notice.place,
       official: target.envelope.role == SenderRole.official,
+      training: isTrainingTitle(notice.title),
     );
     final when = dateTimeFromEpoch(_now());
     final text = '（${_formatDateTime(when)}に 終わりました）';
